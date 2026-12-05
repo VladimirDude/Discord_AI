@@ -1,11 +1,9 @@
 <div align="center">
 
-# ◈ D O M A I N
+# DOMAIN
 
-### Your server. Its vocabulary. Unlimited chaos.
-
-A self-hosted, server-trained Discord bot that transforms conversations into<br>
-Markov-generated messages, memes, comics, games and more.
+A self hosted, server trained discord bot that transforms conversations into<br>
+markov generated messages, memes, comics, games and more.
 
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-9370DB?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![Discord.js](https://img.shields.io/badge/Discord.js-v14-5865F2?style=for-the-badge&logo=discord&logoColor=white)
@@ -22,9 +20,9 @@ Markov-generated messages, memes, comics, games and more.
 
 ---
 
-## What is Domain?
+## what is Domain?
 
-Domain learns from the conversations in authorized Discord channels and builds a statistical model of how your community talks. It recombines learned vocabulary into new messages, generates images with native Canvas rendering, and turns server history into interactive entertainment.
+Domain learns from the conversations in authorized discord channels and builds a statistical model of how your community talks. It recombines learned vocabulary into new messages, generates images with native Canvas rendering, and turns server history into interactive entertainment.
 
 No external LLM API is required for text generation. Each server has its own learned vocabulary and settings.
 
