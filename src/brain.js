@@ -16,6 +16,13 @@ const ANTI_VERBATIM_ATTEMPTS = 10;
 const DEFAULT_REACT_CHANCE = 3;
 const FALLBACK_EMOJIS = ['💀', '😭', '🔥', '🗿', '🧢', '👀', '🫡'];
 
+const CHAOS_CHANCE = 1;
+const CHAOS_MIN_MESSAGES = 7;
+const CHAOS_MAX_MESSAGES = 14;
+const CHAOS_DELAY = 670;//nya~
+const CHAOS_COOLDOWN = 10 * 60 * 1000;
+const cooldownCHAOS = new Map()
+
 const EMOTION_LEXICON = {
   angry: ['angry', 'mad', 'furious', 'hate', 'hated', 'stupid', 'idiot', 'annoying', 'rage', 'raging', 'trash', 'garbage', 'trash', 'unacceptable', 'wtf', 'cringe', 'clown', 'seethe', '😡', '🤬', '😤', '💢'],
   sad: ['sad', 'cry', 'crying', 'cried', 'depressed', 'depressing', 'miss', 'missing', 'lonely', 'hurt', 'hurts', 'pain', 'painful', 'sorry', 'empty', 'hopeless', 'tired', '😭', '😢', '💔', '🥲', '😞'],
@@ -1010,7 +1017,10 @@ function saveMedia(guildId, channelId, url, authorId, createdAt = Date.now()) {
     ).changes > 0
   );
 }
-
+if (!message.guild || message.author.bot) return;
+  triggerChaos(message).catch(error => {
+  console.error('Chaos mode error:', error);
+});
 function getRandomMedia(guildId) {
   const row = stmt.randomMedia.get(String(guildId));
   return row ? row.url : null;
@@ -1210,7 +1220,40 @@ function getStats(guildId) {
     reactChance: getReactChance(guildId),
   };
 }
+async function triggerChaos(message){
+  const channelId = message.channel.id;
+  const now = Date.now();
+  const lastChaos = cooldownCHAOS.get(channelID) || 0;
+  if (now - lastChaos < CHAOS_COOLDOWN) return;
 
+  // Random activation chance
+  if (Math.random() * 100 >= CHAOS_CHANCE) return;
+
+  // Pick burst size
+  const count = Math.floor(
+    Math.random() * (CHAOS_MAX_MESSAGES - CHAOS_MIN_MESSAGES + 1)
+  ) + CHAOS_MIN_MESSAGES;
+
+  // Start cooldown immediately
+  chaosCooldowns.set(channelId, now);
+
+  for (let i = 0; i < count; i++) {
+    const reply = brain.generateText(message.guild.id);
+
+    if (!reply) break;
+
+    await message.channel.send({
+      content: reply,
+      allowedMentions: { parse: [] }
+    });
+
+    if (i < count - 1) {
+      await new Promise(resolve =>
+        setTimeout(resolve, CHAOS_DELAY)
+      );
+    }
+  }
+}
 module.exports = {
   START,
   END,
