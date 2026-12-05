@@ -17,16 +17,137 @@ const DEFAULT_REACT_CHANCE = 3;
 const FALLBACK_EMOJIS = ['💀', '😭', '🔥', '🗿', '🧢', '👀', '🫡'];
 
 const EMOTION_LEXICON = {
+  angry: ['angry', 'mad', 'furious', 'hate', 'hated', 'stupid', 'idiot', 'annoying', 'rage', 'raging', 'trash', 'garbage', 'trash', 'unacceptable', 'wtf', 'cringe', 'clown', 'seethe', '😡', '🤬', '😤', '💢'],
+  sad: ['sad', 'cry', 'crying', 'cried', 'depressed', 'depressing', 'miss', 'missing', 'lonely', 'hurt', 'hurts', 'pain', 'painful', 'sorry', 'empty', 'hopeless', 'tired', '😭', '😢', '💔', '🥲', '😞'],
+  hyped: ['hyped', 'hype', 'excited', 'hype', 'lets go', 'pog', 'insane', 'crazy', 'lit', 'fire', 'goated', 'win', 'winning', 'clutch', 'letsgo', 'woo', '🚀', '🔥', '💯', '⚡', '🥳', '🤩'],
+  confused: ['confused', 'confusing', 'huh', 'why', 'how', 'what', 'lost', 'weird', 'makes no sense', 'idk', '???', '🤔', '😵', '😵‍💫', '❓', '❔', '🤨'],
+  toxic: ['toxic', 'cringe', 'cancer', 'ratio', 'skill issue', 'touch grass', 'copium', 'cope', 'seethe', 'malding', 'clown', 'dumb', 'trash', 'washed', 'mid', 'nobody asked', '🤡', '☠️', '💀', '🗿'],
   happy: ['happy', 'glad', 'joy', 'great', 'awesome', 'love', 'nice', 'good', 'lol', 'lmao', 'haha', 'excited', 'win', 'pog', '😂', '😄', '😁', '🥳', '❤️', '💯'],
-  sad: ['sad', 'cry', 'crying', 'depressed', 'miss', 'lonely', 'hurt', 'pain', 'sorry', '😭', '😢', '💔', '🥲'],
-  angry: ['angry', 'mad', 'furious', 'hate', 'stupid', 'idiot', 'annoying', 'rage', 'trash', '😡', '🤬', '😤'],
   hype: ['hype', 'lets go', 'pog', 'insane', 'crazy', 'lit', 'fire', 'goated', 'win', '🚀', '🔥', '💯', '⚡'],
   bored: ['bored', 'boring', 'meh', 'whatever', 'tired', 'sleep', '😴', '🥱', '🫠'],
-  confused: ['confused', 'huh', 'why', 'how', 'confusing', '🤔', '😵', '😵‍💫', '❓'],
   love: ['love', 'crush', 'cute', 'adorable', '❤️', '🥰', '😍', '💕', '💘'],
   fear: ['scared', 'afraid', 'terrified', 'nervous', 'anxious', '😨', '😰', '😱'],
   chill: ['chill', 'relax', 'vibes', 'chilling', 'calm', '😎', '🍃', '🌊'],
 };
+
+const EMOTION_FALLBACKS = {
+  angry: 'this is actually infuriating and i am not okay with it',
+  sad: 'honestly this one hurt and i am still not over it',
+  hyped: 'that was absolutely insane and i am still hyped about it',
+  confused: 'i have read this five times and i am still confused',
+  toxic: 'that is a certified skill issue and nobody can save you',
+};
+
+function pickOne(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+const EMOTION_DELIVERY_ALIASES = {
+  angry: 'angry',
+  mad: 'angry',
+  furious: 'angry',
+  rage: 'angry',
+  ragey: 'angry',
+  irate: 'angry',
+  sad: 'sad',
+  depressed: 'sad',
+  blue: 'sad',
+  crying: 'sad',
+  hyped: 'hyped',
+  hype: 'hyped',
+  excited: 'hyped',
+  lit: 'hyped',
+  fired: 'hyped',
+  confused: 'confused',
+  lost: 'confused',
+  puzzled: 'confused',
+  baffled: 'confused',
+  toxic: 'toxic',
+  cringe: 'toxic',
+  seethe: 'toxic',
+  cope: 'toxic',
+  copium: 'toxic',
+};
+
+function resolveEmotionDeliveryKey(emotion) {
+  const key = String(emotion || '').trim().toLowerCase().replace(/[%_]/g, '');
+  return EMOTION_DELIVERY_ALIASES[key] || null;
+}
+
+const EMOTION_DELIVERY = {
+  angry: (body) => {
+    const opener = pickOne([
+      'listen up',
+      'okay but',
+      'i will not',
+      'stop right there',
+      'i am so done with',
+      'do not make me',
+      'i am literally shaking',
+    ]);
+    return `${opener.toUpperCase()} ${String(body || '').trim().toUpperCase()} 🤬`;
+  },
+  sad: (body) => `${String(body || '').trim().toLowerCase()} ... 💔🥀`,
+  hyped: (body) => `NO WAYYY ${String(body || '').trim()}! ${'!'.repeat(3)} 🔥`,
+  confused: (body) => `wait huh?? ${String(body || '').trim()}???`,
+  toxic: (body) => {
+    const opener = pickOne([
+      'nobody asked, but',
+      'no thoughts, just',
+      'and it is what it is,',
+      'certified skill issue:',
+      'this is a core memory of',
+      'we do not talk about',
+    ]);
+    return `${opener} ${String(body || '').trim()} 💀`;
+  },
+};
+
+function applyEmotionDelivery(body, emotion) {
+  if (!body) return body;
+  const key = resolveEmotionDeliveryKey(emotion);
+  const decorator = key ? EMOTION_DELIVERY[key] : null;
+  if (!decorator) return String(body).trim();
+  try {
+    return decorator(body);
+  } catch {
+    return String(body).trim();
+  }
+}
+
+const STOPWORDS = new Set(
+  `a about above after again against all am an and any are as at be because been before being below between both but by
+  could did do does doing down during each few for from further had has have having he her here hers herself him himself
+  his how i if in into is it its itself just me more most my myself no nor not now of off on once only or other our ours
+  ourselves out over own same she should so some such than that the their theirs them themselves then there these they
+  this those through to too under until up very was we were what when where which while who whom why will with would you
+  your yours yourself yourselves lol lmao lmfao haha yeah yep nope ok okay im ive idk dont didnt cant couldnt wouldnt
+  shouldnt thats theres youre theyre were were gonna wanna gotta bro bruh dude literally actually really pretty
+  thing things stuff like just get got make made know think want need going go also still even much many way one two`
+    .split(/\s+/)
+    .filter(Boolean),
+);
+
+const FALLBACK_RHYME_PAIRS = [
+  ['flow', 'go'],
+  ['night', 'light'],
+  ['day', 'way'],
+  ['time', 'rhyme'],
+  ['fire', 'higher'],
+  ['mind', 'find'],
+  ['dream', 'scheme'],
+  ['sound', 'ground'],
+];
+
+const SONG_FILLERS = [
+  'the server keeps saying',
+  'i swear that',
+  'someone in here said',
+  'all of us know',
+  'and then we all agree',
+];
+
+const SONG_MAX_WORDS = 7;
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
@@ -125,6 +246,13 @@ const stmt = {
     'SELECT content FROM messages WHERE guild_id = ? AND content LIKE ? LIMIT 200',
   ),
   countMessages: db.prepare('SELECT COUNT(*) AS c FROM messages WHERE guild_id = ?'),
+  selectAuthorCounts: db.prepare(`
+    SELECT author_id, COUNT(*) AS c
+    FROM messages
+    WHERE guild_id = ? AND author_id IS NOT NULL
+    GROUP BY author_id
+    ORDER BY c DESC
+  `),
   countMedia: db.prepare('SELECT COUNT(*) AS c FROM media WHERE guild_id = ?'),
   countGifs: db.prepare('SELECT COUNT(*) AS c FROM gifs WHERE guild_id = ?'),
   countEmojis: db.prepare('SELECT COUNT(*) AS c FROM emojis WHERE guild_id = ?'),
@@ -533,44 +661,282 @@ function generateForUser(guildId, authorId, seedWord, beginPhrase) {
   return null;
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function scoreEmotionMessage(content, keywords, emojiSet) {
+  const text = String(content || '');
+  if (!text.trim()) return 0;
+
+  let score = 0;
+  const lower = text.toLowerCase();
+
+  for (const keyword of keywords) {
+    if (!keyword) continue;
+    if (isEmojiToken(keyword)) {
+      if (text.includes(keyword)) score += 3;
+      continue;
+    }
+    const needle = String(keyword).toLowerCase();
+    if (!needle) continue;
+    if (needle.includes(' ')) {
+      if (lower.includes(needle)) score += 3;
+      continue;
+    }
+    if (new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(needle)}([^\\p{L}\\p{N}]|$)`, 'iu').test(text)) {
+      score += 2;
+    }
+  }
+
+  for (const emoji of extractEmojis(text)) {
+    if (emojiSet.has(emoji)) score += 3;
+  }
+
+  const letters = text.replace(/[^a-z]/gi, '');
+  if (letters.length >= 4) {
+    const capitals = text.replace(/[^A-Z]/g, '').length;
+    const ratio = capitals / letters.length;
+    if (ratio > 0.5) score += Math.round(ratio * 4);
+  }
+
+  if (/!{3,}/.test(text)) score += 3;
+  else if (/!{2,}/.test(text)) score += 2;
+  if (/\?{3,}/.test(text)) score += 3;
+  else if (/\?{2,}/.test(text)) score += 2;
+
+  const words = tokenize(text).filter((token) => !isEmojiToken(token));
+  if (words.length > 0 && words.length <= 8) score += 2;
+  else if (words.length <= 14) score += 1;
+
+  return score;
+}
+
 function generateEventText(guildId, emotion, beginPhrase) {
   const id = String(guildId);
-  const keywords = emotionKeywords(emotion);
-  if (keywords.length === 0) return null;
+  const raw = String(emotion || '').trim();
+  if (!raw) return null;
 
-  const seen = new Set();
-  const rows = [];
-  for (const keyword of keywords) {
-    const found = stmt.selectContentsLike.all(id, `%${keyword}%`);
-    for (const row of found) {
-      if (seen.has(row.content)) continue;
-      seen.add(row.content);
-      rows.push(row);
-    }
-    if (rows.length >= 200) break;
-  }
+  const keywords = emotionKeywords(raw);
+  const emojiSet = new Set(keywords.filter((keyword) => isEmojiToken(keyword)));
+  const allRows = stmt.selectContents.all(id);
+  if (allRows.length === 0) return null;
 
-  let sourceRows = rows;
-  if (sourceRows.length < 25) {
-    sourceRows = sourceRows.concat(stmt.selectRecentContents.all(id));
-  }
+  const scored = allRows.map((row) => ({
+    content: row.content,
+    score: scoreEmotionMessage(row.content, keywords, emojiSet),
+  }));
+  scored.sort((a, b) => b.score - a.score);
+
+  const top = scored.slice(0, Math.min(200, scored.length));
+  const strong = top.filter((row) => row.score > 0);
+  const sourceRows = strong.length >= 5 ? strong : top;
   if (sourceRows.length === 0) return null;
 
+  const seedWord = keywords.find((keyword) => !isEmojiToken(keyword)) || null;
   const model = buildModelFromRows(sourceRows);
-  if (!model || model.transitions.size === 0) return null;
 
-  for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
-    const words = generateOnce(model, null, beginPhrase);
-    if (!words || words.length === 0) continue;
-    const text = styleOutput(words);
-    if (!text) continue;
-    if (!beginPhrase && isVerbatim(model, text)) continue;
-    if (isRecent(id, text)) continue;
-    rememberOutput(id, text);
-    return text;
+  if (model && model.transitions.size > 0) {
+    for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
+      const words = generateOnce(model, seedWord, beginPhrase);
+      if (!words || words.length === 0) continue;
+      const text = styleOutput(words);
+      if (!text) continue;
+      if (!beginPhrase && isVerbatim(model, text)) continue;
+      if (isRecent(id, text)) continue;
+      rememberOutput(id, text);
+      return applyEmotionDelivery(text, raw);
+    }
   }
 
-  return null;
+  const fallback = sourceRows.find((row) => row.content && row.content.trim());
+  if (fallback) {
+    const text = normalizeWhitespace(stripNoise(fallback.content)).slice(0, 280).trim();
+    if (text) return applyEmotionDelivery(text, raw);
+  }
+
+  const base =
+    EMOTION_FALLBACKS[raw.toLowerCase()] ||
+    generateText(id) ||
+    'the server has no words left for this feeling';
+
+  return applyEmotionDelivery(base, raw);
+}
+
+function rhymeKey(word) {
+  const clean = String(word || '')
+    .toLowerCase()
+    .replace(/[^a-z]/g, '');
+  if (clean.length < 2) return null;
+
+  const core = clean.replace(/e$/, '') || clean;
+  const match = core.match(/[aeiouy]+[^aeiouy]*$/);
+  if (!match) return null;
+  return match[0];
+}
+
+function buildRhymeGroups(vocab) {
+  const groups = new Map();
+  for (const word of vocab) {
+    const clean = String(word || '').toLowerCase();
+    if (!/^[a-z][a-z'-]+$/.test(clean)) continue;
+    if (clean.length < 3) continue;
+    const key = rhymeKey(clean);
+    if (!key || key.length < 2) continue;
+    let group = groups.get(key);
+    if (!group) groups.set(key, (group = new Set()));
+    group.add(clean.replace(/[^a-z]/g, ''));
+  }
+  return groups;
+}
+
+function pickRhymePair(groups, excludeKeys) {
+  const usable = [];
+  for (const [key, group] of groups) {
+    if (excludeKeys && excludeKeys.has(key)) continue;
+    if (group.size >= 2) usable.push(group);
+  }
+  if (usable.length === 0) return null;
+
+  const group = usable[Math.floor(Math.random() * usable.length)];
+  const words = [...group];
+  return pickTwoDistinct(words);
+}
+
+function pickTwoDistinct(words) {
+  const unique = [...new Set(words)].filter(Boolean);
+  if (unique.length < 2) return null;
+  const first = unique[Math.floor(Math.random() * unique.length)];
+  let second = unique[Math.floor(Math.random() * unique.length)];
+  let guard = 0;
+  while (second === first && guard < 20) {
+    second = unique[Math.floor(Math.random() * unique.length)];
+    guard += 1;
+  }
+  if (second === first) second = unique[(unique.indexOf(first) + 1) % unique.length];
+  return [first, second];
+}
+
+function buildSongLine(model, endWord, seedWord) {
+  let phrase = '';
+  if (model && model.transitions.size > 0) {
+    const words = generateOnce(model, seedWord);
+    if (words && words.length > 0) {
+      const parts = styleOutput(words).split(/\s+/).filter(Boolean).slice(0, SONG_MAX_WORDS);
+      phrase = parts.join(' ').replace(/[.,!?;:]+$/g, '').trim();
+    }
+  }
+
+  if (phrase) {
+    const parts = phrase.split(/\s+/);
+    if (parts.length && parts[parts.length - 1].toLowerCase() === endWord.toLowerCase()) parts.pop();
+    phrase = parts.join(' ').trim();
+  }
+
+  let line = phrase ? `${phrase} ${endWord}` : `${SONG_FILLERS[Math.floor(Math.random() * SONG_FILLERS.length)]} ${endWord}`;
+  line = line.replace(/\s+/g, ' ').trim();
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+function generateSong(guildId, seed) {
+  const id = String(guildId);
+  const model = getModel(id);
+  const seedWord = cleanSeed(seed);
+  const vocab = model && model.vocab ? model.vocab : new Set();
+  const groups = buildRhymeGroups(vocab);
+
+  let pairA = null;
+  let pairB = null;
+  const usedKeys = new Set();
+
+  if (seedWord) {
+    const key = rhymeKey(seedWord);
+    if (key && groups.has(key) && groups.get(key).size >= 2) {
+      pairA = pickTwoDistinct([...groups.get(key)]);
+      if (pairA) usedKeys.add(key);
+    }
+  }
+
+  if (!pairA) {
+    pairA = pickRhymePair(groups);
+    const first = pairA ? rhymeKey(pairA[0]) : null;
+    if (first) usedKeys.add(first);
+  }
+
+  pairB = pickRhymePair(groups, usedKeys);
+  if (!pairB) pairB = pickRhymePair(groups);
+  if (!pairB) {
+    const pair = FALLBACK_RHYME_PAIRS[Math.floor(Math.random() * FALLBACK_RHYME_PAIRS.length)];
+    pairB = [...pair];
+  }
+  if (!pairA) {
+    const pair = FALLBACK_RHYME_PAIRS[Math.floor(Math.random() * FALLBACK_RHYME_PAIRS.length)];
+    pairA = [...pair];
+  }
+
+  const lines = [
+    buildSongLine(model, pairA[0], seedWord || null),
+    buildSongLine(model, pairA[1], seedWord || null),
+    buildSongLine(model, pairB[0], null),
+    buildSongLine(model, pairB[1], null),
+  ];
+
+  return lines.join('\n');
+}
+
+function extractTopicKeywords(input, limit = 3) {
+  const texts = Array.isArray(input) ? input : [input];
+  const counts = new Map();
+
+  for (const text of texts) {
+    const tokens = tokenize(String(text || ''));
+    for (const token of tokens) {
+      if (isEmojiToken(token)) continue;
+      const word = token
+        .toLowerCase()
+        .replace(/[\u2019']/g, '')
+        .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
+      if (word.length < 3) continue;
+      if (/^\d+$/.test(word)) continue;
+      if (STOPWORDS.has(word)) continue;
+      counts.set(word, (counts.get(word) || 0) + 1);
+    }
+  }
+
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, limit)
+    .map(([word]) => word);
+}
+
+function getAuthorCounts(guildId, minMessages = 1, limit = 1000) {
+  return stmt.selectAuthorCounts
+    .all(String(guildId))
+    .filter((row) => row.c >= minMessages)
+    .slice(0, limit)
+    .map((row) => ({ authorId: row.author_id, count: row.c }));
+}
+
+function getActiveAuthors(guildId, minMessages = 15, limit = 100) {
+  return getAuthorCounts(guildId, minMessages, limit);
+}
+
+function getTopAuthors(guildId, limit = 5) {
+  return getAuthorCounts(guildId, 1, limit);
+}
+
+function getTopEmojis(guildId, limit = 8) {
+  const rows = stmt.selectContents.all(String(guildId));
+  const counts = new Map();
+  for (const row of rows) {
+    for (const emoji of extractEmojis(row.content)) {
+      counts.set(emoji, (counts.get(emoji) || 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([emoji, count]) => ({ emoji, count }));
 }
 
 function learnMessage(guildId, channelId, authorId, content, createdAt = Date.now(), messageId = null) {
@@ -852,6 +1218,12 @@ module.exports = {
   generateText,
   generateForUser,
   generateEventText,
+  generateSong,
+  extractTopicKeywords,
+  getActiveAuthors,
+  getTopAuthors,
+  getTopEmojis,
+  rhymeKey,
   learnMessage,
   learnMessages,
   isChannelAllowed,

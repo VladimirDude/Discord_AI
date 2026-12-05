@@ -10,6 +10,9 @@ const {
   SlashCommandBuilder,
   EmbedBuilder,
   AttachmentBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   Routes,
   Events,
 } = require('discord.js');
@@ -64,12 +67,42 @@ const commands = [
     .addStringOption((option) =>
       option
         .setName('emotion')
-        .setDescription('Mood, e.g. happy, sad, angry, hype, bored, confused, love, fear, chill')
-        .setRequired(true),
+        .setDescription('Which emotion to channel')
+        .setRequired(true)
+        .addChoices(
+          { name: 'angry', value: 'angry' },
+          { name: 'sad', value: 'sad' },
+          { name: 'hyped', value: 'hyped' },
+          { name: 'confused', value: 'confused' },
+          { name: 'toxic', value: 'toxic' },
+        ),
     )
     .addStringOption((option) =>
       option.setName('begin').setDescription('Optional phrase the message should start with').setRequired(false),
     ),
+
+  new SlashCommandBuilder()
+    .setName('song')
+    .setDescription('Generate a 4-line AABB rhyming verse from the server brain')
+    .addStringOption((option) =>
+      option.setName('seed').setDescription('Optional word to seed the verse').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('guesswho')
+    .setDescription('Guess which member said the mystery quote — first correct guess wins'),
+
+  new SlashCommandBuilder()
+    .setName('context')
+    .setDescription('Scan recent messages and reply with a chaotic on-topic line'),
+
+  new SlashCommandBuilder()
+    .setName('comic')
+    .setDescription('Render a 2-panel server comic PNG from the brain'),
+
+  new SlashCommandBuilder()
+    .setName('wrapped')
+    .setDescription('Render a Server Brain Wrapped leaderboard card'),
 
   new SlashCommandBuilder()
     .setName('impersonate')
@@ -238,6 +271,7 @@ function wrapInteraction(interaction) {
     reply: (payload) => interaction.reply(payload),
     deferReply: (options) => interaction.deferReply(options),
     editReply: (payload) => interaction.editReply(payload),
+    fetchReplyMessage: () => interaction.fetchReply(),
   };
 }
 
@@ -271,17 +305,23 @@ function createPrefixContext(message, args) {
     memberPermissions: message.member ? message.member.permissions : null,
     deferred: false,
     replied: false,
+    lastMessage: null,
     options,
     async reply(payload) {
       this.replied = true;
-      return message.reply(normalizePayload(payload));
+      this.lastMessage = await message.reply(normalizePayload(payload));
+      return this.lastMessage;
     },
     async deferReply() {
       this.deferred = true;
     },
     async editReply(payload) {
       this.replied = true;
-      return message.reply(normalizePayload(payload));
+      this.lastMessage = await message.reply(normalizePayload(payload));
+      return this.lastMessage;
+    },
+    async fetchReplyMessage() {
+      return this.lastMessage;
     },
   };
 }
@@ -404,6 +444,67 @@ async function pickRandomMemberAvatar(guild) {
   if (members.length === 0) return null;
   const member = members[Math.floor(Math.random() * members.length)];
   return member.user.displayAvatarURL({ size: 1024, extension: 'png' });
+}
+
+async function fetchGuildMembers(guild) {
+  let members = [...guild.members.cache.values()].filter((member) => !member.user.bot);
+  if (members.length < 4) {
+    try {
+      await guild.members.fetch({ limit: 100 });
+    } catch {
+      /* ignore */
+    }
+    members = [...guild.members.cache.values()].filter((member) => !member.user.bot);
+  }
+  return members;
+}
+
+function shuffle(list) {
+  const copy = [...list];
+  for (let index = copy.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [copy[index], copy[swap]] = [copy[swap], copy[index]];
+  }
+  return copy;
+}
+
+function memberDisplayName(member) {
+  if (!member) return 'Unknown';
+  return member.displayName || (member.user && (member.user.displayName || member.user.username)) || 'Unknown';
+}
+
+function buildGuessButtons(members, { disabled = false, winningId = null } = {}) {
+  return new ActionRowBuilder().addComponents(
+    members.map((member) =>
+      new ButtonBuilder()
+        .setCustomId(`guesswho:${member.id}`)
+        .setLabel(truncate(memberDisplayName(member), 80))
+        .setStyle(member.id === winningId ? ButtonStyle.Success : ButtonStyle.Secondary)
+        .setDisabled(disabled),
+    ),
+  );
+}
+
+function buildGuessEmbed(quote, revealed = null) {
+  return new EmbedBuilder()
+    .setTitle(revealed ? 'Case closed' : 'Who said this?')
+    .setColor(revealed ? 0x57f287 : 0x5865f2)
+    .setDescription(`> ${quote}`)
+    .setFooter({
+      text: revealed
+        ? `It was ${revealed.displayName}`
+        : 'First to click the right name wins \u2022 45 seconds',
+    });
+}
+
+async function resolveMember(guild, userId) {
+  const cached = guild.members.cache.get(userId);
+  if (cached) return cached;
+  try {
+    return await guild.members.fetch(userId);
+  } catch {
+    return null;
+  }
 }
 
 async function resolveMemeBackground(ctx) {
@@ -559,6 +660,251 @@ async function handleEvent(ctx) {
   await ctx.editReply(
     text || 'The brain has not learned enough to feel that yet.',
   );
+}
+
+async function handleSong(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const seed = ctx.options.getString('seed') || undefined;
+
+  await ctx.deferReply();
+
+  const song = brain.generateSong(ctx.guildId, seed);
+  await ctx.editReply(
+    song
+      ? `-# server verse\n${song}`
+      : 'I have not learned enough from this server to rhyme yet. An admin should run `/learn`.',
+  );
+}
+
+async function handleContext(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  let texts = [];
+  try {
+    const fetched = await ctx.channel.messages.fetch({ limit: 100 });
+    texts = [...fetched.values()]
+      .filter((message) => message.author && !message.author.bot && message.content && message.content.trim())
+      .sort((a, b) => b.createdTimestamp - a.createdTimestamp)
+      .slice(0, 15)
+      .map((message) => message.content);
+  } catch {
+    texts = [];
+  }
+
+  const keywords = brain.extractTopicKeywords(texts, 3);
+  const seed = keywords[0];
+  const text =
+    brain.generateText(ctx.guildId, seed) ||
+    brain.generateText(ctx.guildId) ||
+    'the channel is quiet but the vibe is loud';
+
+  const header = keywords.length ? `-# topic: ${keywords.join(', ')}` : '-# topic: whatever is happening';
+
+  await ctx.editReply({
+    content: `${header}\n${text}`,
+    allowedMentions: { parse: [] },
+  });
+}
+
+async function handleGuessWho(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const allMembers = await fetchGuildMembers(ctx.guild);
+  if (allMembers.length < 4) {
+    return ctx.editReply('I need at least 4 human members to run this game.');
+  }
+
+  const active = shuffle(brain.getActiveAuthors(ctx.guildId, 15));
+  let targetMember = null;
+  for (const entry of active) {
+    const member = await resolveMember(ctx.guild, entry.authorId);
+    if (member && !member.user.bot) {
+      targetMember = member;
+      break;
+    }
+  }
+  if (!targetMember) {
+    targetMember = allMembers[Math.floor(Math.random() * allMembers.length)];
+  }
+
+  const decoys = shuffle(allMembers.filter((member) => member.id !== targetMember.id)).slice(0, 3);
+  if (decoys.length < 3) {
+    return ctx.editReply('I need at least 4 human members to run this game.');
+  }
+
+  const options = shuffle([targetMember, ...decoys]);
+  const quote =
+    brain.generateForUser(ctx.guildId, targetMember.id) ||
+    brain.generateText(ctx.guildId) ||
+    'the brain is empty, but the mystery remains';
+
+  const embed = buildGuessEmbed(quote);
+  const row = buildGuessButtons(options);
+
+  await ctx.editReply({ embeds: [embed], components: [row] });
+
+  const gameMessage = await ctx.fetchReplyMessage();
+  if (!gameMessage) return;
+
+  let won = false;
+  const collector = gameMessage.createMessageComponentCollector({ time: 45000 });
+
+  collector.on('collect', async (interaction) => {
+    if (!interaction.isButton()) return;
+
+    const clickedId = interaction.customId.slice('guesswho:'.length);
+    if (clickedId !== targetMember.id) {
+      try {
+        await interaction.reply({ content: 'Nope, not that one. Keep guessing!', ephemeral: true });
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+
+    if (won) return;
+    won = true;
+    collector.stop('won');
+
+    const updatedRow = buildGuessButtons(options, { disabled: true, winningId: targetMember.id });
+    try {
+      await interaction.update({
+        content: `<@${interaction.user.id}> guessed it first! It was <@${targetMember.id}>!`,
+        embeds: [buildGuessEmbed(quote, targetMember)],
+        components: [updatedRow],
+      });
+    } catch {
+      /* ignore */
+    }
+  });
+
+  collector.on('end', async (collected, reason) => {
+    if (reason === 'won' || won) return;
+
+    const updatedRow = buildGuessButtons(options, { disabled: true, winningId: targetMember.id });
+    try {
+      await gameMessage.edit({
+        content: `Nobody guessed it in time. It was <@${targetMember.id}>!`,
+        embeds: [buildGuessEmbed(quote, targetMember)],
+        components: [updatedRow],
+      });
+    } catch {
+      /* ignore */
+    }
+  });
+}
+
+async function handleComic(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const members = await fetchGuildMembers(ctx.guild);
+  const [leftMember, rightMember] = shuffle(members);
+
+  const left = leftMember || ctx.member;
+  const right = rightMember || left || ctx.member;
+
+  const setup =
+    (left && brain.generateForUser(ctx.guildId, left.id)) ||
+    brain.generateText(ctx.guildId) ||
+    'when the server finally opens up';
+  let punchline =
+    (right && brain.generateForUser(ctx.guildId, right.id)) ||
+    brain.generateText(ctx.guildId) ||
+    'and nobody knows what to say next';
+  if (punchline === setup) {
+    punchline = brain.generateText(ctx.guildId) || 'and then it got worse';
+  }
+
+  const buffer = await meme.generateComic({
+    left: {
+      avatarUrl: left
+        ? left.user.displayAvatarURL({ size: 256, extension: 'png', forceStatic: true })
+        : null,
+      displayName: memberDisplayName(left),
+      text: setup,
+    },
+    right: {
+      avatarUrl: right
+        ? right.user.displayAvatarURL({ size: 256, extension: 'png', forceStatic: true })
+        : null,
+      displayName: memberDisplayName(right),
+      text: punchline,
+    },
+  });
+
+  const attachment = new AttachmentBuilder(buffer, { name: 'comic.png' });
+  await ctx.editReply({ files: [attachment] });
+}
+
+async function handleWrapped(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const top = brain.getTopAuthors(ctx.guildId, 5);
+  if (top.length === 0) {
+    return ctx.editReply('I have not learned enough from this server yet. An admin should run `/learn`.');
+  }
+
+  const emojis = brain.getTopEmojis(ctx.guildId, 8).map((entry) => entry.emoji);
+  const totalMessages = brain.getStats(ctx.guildId).messages;
+
+  const leaderboard = [];
+  for (let index = 0; index < top.length; index += 1) {
+    const entry = top[index];
+    const member = await resolveMember(ctx.guild, entry.authorId);
+    const user = member ? member.user : null;
+    leaderboard.push({
+      rank: index + 1,
+      displayName: member ? memberDisplayName(member) : `user ${String(entry.authorId).slice(-4)}`,
+      avatarUrl: user
+        ? user.displayAvatarURL({ size: 256, extension: 'png', forceStatic: true })
+        : null,
+      count: entry.count,
+    });
+  }
+
+  const buffer = await meme.generateWrapped({
+    guildName: ctx.guild.name,
+    totalMessages,
+    topEmojis: emojis,
+    leaderboard,
+  });
+
+  const attachment = new AttachmentBuilder(buffer, { name: 'wrapped.png' });
+  await ctx.editReply({ files: [attachment] });
 }
 
 async function handleMeme(ctx) {
@@ -952,18 +1298,26 @@ async function handleHelp(ctx) {
 
   const memberCommands = [
     '`/meme [user]` / `d.meme` — Impact meme from the brain',
-    '`/generate [seed] [begin]` / `d.generate [phrase]` — spliced Markov sentence, optionally starting with a phrase',
-    '`/event <emotion> [begin]` / `d.event <emotion>` — one message matching a mood',
+    '`/generate [seed] [begin]` / `d.generate [phrase]` — spliced Markov sentence',
     '`/impersonate <user> [seed]` / `d.impersonate @user` — one message in their voice',
     '`/quote [user]` / `d.quote @user` — dark quote card',
     '`/demotivate [user]` / `d.demotivate` — demotivational poster',
     '`/gif [seed]` / `d.gif` — learned GIF + caption',
     '`/roast <user>` / `d.roast @user` — savage one-liner',
-    '`/vs <user1> <user2>` / `d.vs @a @b` — Discord chat screenshot of a fake argument',
+    '`/vs <user1> <user2>` / `d.vs @a @b` — fake argument screenshot',
     '`/poll` / `d.poll` — native Discord poll from the brain',
     '`/8ball <question>` / `d.8ball` — verdict from the brain',
     '`/stats` / `d.stats` — server brain stats',
     '`/help` / `d.` — this menu',
+  ].join('\n');
+
+  const creativeCommands = [
+    '`/event <emotion> [begin]` / `d.event <emotion>` — angry, sad, hyped, confused, or toxic',
+    '`/song [seed]` / `d.song [seed]` — 4-line AABB rhyming server verse',
+    '`/guesswho` / `d.guesswho` — first-to-guess quote game with buttons',
+    '`/context` / `d.context` — scan the channel, chaotic on-topic reply',
+    '`/comic` / `d.comic` — 2-panel server comic PNG',
+    '`/wrapped` / `d.wrapped` — Server Brain Wrapped leaderboard card',
   ].join('\n');
 
   const adminCommands = [
@@ -983,11 +1337,12 @@ async function handleHelp(ctx) {
     )
     .addFields(
       { name: 'Member Commands', value: memberCommands },
+      { name: 'Events, Games & Canvas', value: creativeCommands },
       { name: 'Admin Commands', value: adminCommands },
       {
         name: 'd. Prefix',
         value:
-          'Use `d.` in an authorized channel: `d.meme`, `d.8ball are we cooked?`, `d.quote @user`, `d.event hype`, or just `d.` for this menu. `d.generate when the` starts the sentence with that phrase (use `d.generate seed:<word>` to seed instead).',
+          'Use `d.` in an authorized channel: `d.meme`, `d.8ball are we cooked?`, `d.quote @user`, `d.song`, `d.event toxic`, or just `d.` for this menu. `d.generate when the` starts the sentence with that phrase (use `d.generate seed:<word>` to seed instead).',
       },
     )
     .setFooter({ text: 'Domain • trained on your server' });
@@ -1000,6 +1355,11 @@ const COMMAND_HANDLERS = {
   meme: handleMeme,
   generate: handleGenerate,
   event: handleEvent,
+  song: handleSong,
+  guesswho: handleGuessWho,
+  context: handleContext,
+  comic: handleComic,
+  wrapped: handleWrapped,
   impersonate: handleImpersonate,
   quote: handleQuote,
   demotivate: handleDemotivate,

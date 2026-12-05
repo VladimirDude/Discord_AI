@@ -1,26 +1,93 @@
 'use strict';
 
 const fs = require('fs');
-const { createCanvas, loadImage, GlobalFonts } = require('@napi-rs/canvas');
+const path = require('path');
+const { createCanvas, loadImage, GlobalFonts, setTextRenderer } = require('@napi-rs/canvas');
 
-const EMOJI_FALLBACK_FAMILY = 'EmojiFallback';
-const EMOJI_FONT_PATHS = [
-  '/System/Library/Fonts/Apple Color Emoji.ttc',
-  '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
-];
-
-for (const fontPath of EMOJI_FONT_PATHS) {
+if (typeof setTextRenderer === 'function') {
   try {
-    if (fs.existsSync(fontPath)) {
-      GlobalFonts.registerFromPath(fontPath, EMOJI_FALLBACK_FAMILY);
-    }
-  } catch (error) {
-    console.error(`Failed to register emoji font ${fontPath}:`, error.message);
+    setTextRenderer('system');
+  } catch {
+    /* renderer unavailable in this build; fall back to system font resolution */
   }
 }
 
-const FONT_STACK = `Impact, "Arial Black", "Helvetica Neue", "${EMOJI_FALLBACK_FAMILY}", sans-serif`;
-const UI_FONT = `"Helvetica Neue", Arial, "Segoe UI", "${EMOJI_FALLBACK_FAMILY}", sans-serif`;
+const EMOJI_FALLBACK_FAMILY = 'EmojiFallback';
+const ARMENIAN_FALLBACK_FAMILY = 'ArmenianFallback';
+const SYMBOL_FALLBACK_FAMILY = 'SymbolFallback';
+
+const FALLBACK_FONT_PATHS = {
+  [EMOJI_FALLBACK_FAMILY]: [
+    '/System/Library/Fonts/Apple Color Emoji.ttc',
+    '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
+  ],
+  [ARMENIAN_FALLBACK_FAMILY]: [
+    path.join(__dirname, '..', 'assets', 'fonts', 'NotoSansArmenian-Regular.ttf'),
+    '/System/Library/Fonts/NotoSansArmenian.ttc',
+    '/System/Library/Fonts/Supplemental/Mshtakan.ttc',
+  ],
+  [SYMBOL_FALLBACK_FAMILY]: [
+    path.join(__dirname, '..', 'assets', 'fonts', 'NotoSansSymbols2-Regular.ttf'),
+    '/System/Library/Fonts/Apple Symbols.ttf',
+    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
+    '/System/Library/Fonts/Supplemental/CJKSymbolsFallback.ttc',
+  ],
+};
+
+for (const [family, fontPaths] of Object.entries(FALLBACK_FONT_PATHS)) {
+  for (const fontPath of fontPaths) {
+    try {
+      if (fs.existsSync(fontPath)) {
+        GlobalFonts.registerFromPath(fontPath, family);
+      }
+    } catch (error) {
+      console.error(`Failed to register font ${fontPath} as ${family}:`, error.message);
+    }
+  }
+}
+
+const FALLBACK_FONT_URLS = [
+  {
+    family: ARMENIAN_FALLBACK_FAMILY,
+    filename: 'NotoSansArmenian-Regular.ttf',
+    url: 'https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansArmenian/NotoSansArmenian-Regular.ttf',
+  },
+  {
+    family: SYMBOL_FALLBACK_FAMILY,
+    filename: 'NotoSansSymbols2-Regular.ttf',
+    url: 'https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf',
+  },
+];
+
+function registerFallbackFonts() {
+  const fontsDir = path.join(__dirname, '..', 'assets', 'fonts');
+  try {
+    const timer = setTimeout(async () => {
+      for (const entry of FALLBACK_FONT_URLS) {
+        try {
+          const res = await fetch(entry.url, { signal: AbortSignal.timeout(15000) });
+          if (!res.ok) continue;
+          const buf = Buffer.from(await res.arrayBuffer());
+          if (buf.length === 0) continue;
+          fs.mkdirSync(fontsDir, { recursive: true });
+          const localPath = path.join(fontsDir, entry.filename);
+          fs.writeFileSync(localPath, buf);
+          GlobalFonts.registerFromPath(localPath, entry.family);
+        } catch {
+          /* best-effort; the system fonts above already cover these glyphs */
+        }
+      }
+    }, 0);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  } catch {
+    /* best-effort */
+  }
+}
+
+registerFallbackFonts();
+
+const FONT_STACK = `Impact, "Arial Black", "Helvetica Neue", "Arial Unicode", "${ARMENIAN_FALLBACK_FAMILY}", "${SYMBOL_FALLBACK_FAMILY}", "${EMOJI_FALLBACK_FAMILY}", sans-serif`;
+const UI_FONT = `"Helvetica Neue", Arial, "Segoe UI", "Arial Unicode", "${ARMENIAN_FALLBACK_FAMILY}", "${SYMBOL_FALLBACK_FAMILY}", "${EMOJI_FALLBACK_FAMILY}", sans-serif`;
 
 const EMOJI_MODIFIER_PATTERN = '(?:\\uFE0F|\\p{Emoji_Modifier})*';
 const EMOJI_BASE_PATTERN = `\\p{Extended_Pictographic}${EMOJI_MODIFIER_PATTERN}`;
@@ -779,9 +846,312 @@ async function generateChatScreenshot({
   return canvas.toBuffer('image/png');
 }
 
+async function generateComic({ left = {}, right = {}, width = 1040, height = 560 } = {}) {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+
+  const background = ctx.createLinearGradient(0, 0, width, height);
+  background.addColorStop(0, '#1e1f22');
+  background.addColorStop(1, '#313338');
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+
+  ctx.save();
+  ctx.fillStyle = '#f2f3f5';
+  ctx.font = `bold 30px ${UI_FONT}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('SERVER COMIC', 36, 46);
+  ctx.restore();
+
+  const margin = 32;
+  const gap = 24;
+  const top = 82;
+  const panelW = (width - margin * 2 - gap) / 2;
+  const panelH = height - top - margin;
+  const panels = [
+    { data: left, x: margin, accent: '#5865f2', label: 'SETUP' },
+    { data: right, x: margin + panelW + gap, accent: '#57f287', label: 'PUNCHLINE' },
+  ];
+
+  for (const panel of panels) {
+    ctx.save();
+    roundRectPath(ctx, panel.x, top, panelW, panelH, 22);
+    ctx.fillStyle = 'rgba(43,45,49,0.96)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    roundRectPath(ctx, panel.x, top, panelW, 8, 4);
+    ctx.fillStyle = panel.accent;
+    ctx.fill();
+    ctx.restore();
+
+    const data = panel.data || {};
+    const avatarSize = 76;
+    let avatarImg = null;
+    if (data.avatarUrl) {
+      try {
+        avatarImg = await fetchImage(data.avatarUrl);
+      } catch {
+        avatarImg = null;
+      }
+    }
+    drawAvatar(ctx, avatarImg, panel.x + 24, top + 28, avatarSize, data.displayName, panel.accent);
+
+    const infoX = panel.x + 24 + avatarSize + 16;
+    const infoW = panelW - 48 - avatarSize - 16;
+
+    await drawRichTextBlock(ctx, data.displayName || 'Unknown', {
+      x: infoX,
+      y: top + 30,
+      maxWidth: infoW,
+      maxHeight: 34,
+      initialSize: 26,
+      minSize: 14,
+      step: 1,
+      fontFamily: UI_FONT,
+      weight: 'bold',
+      lineHeightFactor: 1.1,
+      color: '#ffffff',
+      align: 'left',
+      verticalAlign: 'top',
+      stroke: false,
+    });
+
+    await drawRichTextBlock(ctx, panel.label, {
+      x: infoX,
+      y: top + 68,
+      maxWidth: infoW,
+      maxHeight: 22,
+      initialSize: 16,
+      minSize: 12,
+      step: 1,
+      fontFamily: UI_FONT,
+      weight: '600',
+      lineHeightFactor: 1.1,
+      color: panel.accent,
+      align: 'left',
+      verticalAlign: 'top',
+      stroke: false,
+    });
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(panel.x + 24, top + 126);
+    ctx.lineTo(panel.x + panelW - 24, top + 126);
+    ctx.stroke();
+    ctx.restore();
+
+    await drawRichTextBlock(ctx, data.text || '...', {
+      x: panel.x + 28,
+      y: top + 144,
+      maxWidth: panelW - 56,
+      maxHeight: panelH - 144 - 24,
+      initialSize: 30,
+      minSize: 16,
+      step: 2,
+      fontFamily: UI_FONT,
+      weight: '500',
+      lineHeightFactor: 1.28,
+      color: '#dbdee1',
+      align: 'left',
+      verticalAlign: 'center',
+      stroke: false,
+    });
+  }
+
+  return canvas.toBuffer('image/png');
+}
+
+function rankColor(index) {
+  return ['#f1c40f', '#b0b8c4', '#cd7f32', '#5865f2', '#5865f2'][index] || '#5865f2';
+}
+
+async function generateWrapped({
+  guildName = 'Server',
+  totalMessages = 0,
+  topEmojis = [],
+  leaderboard = [],
+  width = 1000,
+  height = 900,
+} = {}) {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+
+  const background = ctx.createLinearGradient(0, 0, width, height);
+  background.addColorStop(0, '#0f1014');
+  background.addColorStop(0.5, '#16171d');
+  background.addColorStop(1, '#0b0c10');
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, width, height);
+
+  const glow = ctx.createRadialGradient(width * 0.8, 60, 20, width * 0.8, 60, 420);
+  glow.addColorStop(0, 'rgba(88,101,242,0.35)');
+  glow.addColorStop(1, 'rgba(88,101,242,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+
+  await drawRichTextBlock(ctx, 'SERVER BRAIN WRAPPED', {
+    x: 60,
+    y: 46,
+    maxWidth: width - 120,
+    maxHeight: 72,
+    initialSize: 54,
+    minSize: 28,
+    step: 2,
+    fontFamily: FONT_STACK,
+    weight: 'bold',
+    lineHeightFactor: 1.04,
+    color: '#ffffff',
+    align: 'left',
+    verticalAlign: 'top',
+    stroke: true,
+    strokeScale: 0.12,
+  });
+
+  await drawRichTextBlock(ctx, `${guildName} \u2022 ${totalMessages} messages learned`, {
+    x: 60,
+    y: 122,
+    maxWidth: width - 120,
+    maxHeight: 34,
+    initialSize: 22,
+    minSize: 14,
+    step: 1,
+    fontFamily: UI_FONT,
+    weight: '500',
+    lineHeightFactor: 1.1,
+    color: '#949ba4',
+    align: 'left',
+    verticalAlign: 'top',
+    stroke: false,
+  });
+
+  if (Array.isArray(topEmojis) && topEmojis.length > 0) {
+    await drawRichTextBlock(ctx, `Top emojis:  ${topEmojis.join('  ')}`, {
+      x: 60,
+      y: 168,
+      maxWidth: width - 120,
+      maxHeight: 46,
+      initialSize: 26,
+      minSize: 16,
+      step: 1,
+      fontFamily: UI_FONT,
+      weight: '500',
+      lineHeightFactor: 1.1,
+      color: '#dbdee1',
+      align: 'left',
+      verticalAlign: 'top',
+      stroke: false,
+    });
+  }
+
+  const rows = Array.isArray(leaderboard) ? leaderboard.slice(0, 5) : [];
+  const maxCount = rows.length ? Math.max(...rows.map((row) => Number(row.count) || 0), 1) : 1;
+  const rowTop = 244;
+  const rowHeight = 116;
+
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index];
+    const y = rowTop + index * rowHeight;
+    const color = rankColor(index);
+    const rowH = rowHeight - 16;
+
+    ctx.save();
+    roundRectPath(ctx, 60, y, width - 120, rowH, 18);
+    ctx.fillStyle = 'rgba(43,45,49,0.92)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.font = `bold 42px ${UI_FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`#${row.rank || index + 1}`, 82, y + rowH / 2);
+    ctx.restore();
+
+    let avatarImg = null;
+    if (row.avatarUrl) {
+      try {
+        avatarImg = await fetchImage(row.avatarUrl);
+      } catch {
+        avatarImg = null;
+      }
+    }
+    drawAvatar(ctx, avatarImg, 162, y + 14, 60, row.displayName, color);
+
+    await drawRichTextBlock(ctx, row.displayName || 'Unknown', {
+      x: 238,
+      y: y + 16,
+      maxWidth: width - 238 - 200,
+      maxHeight: 32,
+      initialSize: 24,
+      minSize: 14,
+      step: 1,
+      fontFamily: UI_FONT,
+      weight: 'bold',
+      lineHeightFactor: 1.1,
+      color: '#f2f3f5',
+      align: 'left',
+      verticalAlign: 'top',
+      stroke: false,
+    });
+
+    ctx.save();
+    ctx.fillStyle = '#949ba4';
+    ctx.font = `500 16px ${UI_FONT}`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${Number(row.count) || 0} msgs`, width - 84, y + 30);
+    ctx.restore();
+
+    const barX = 238;
+    const barY = y + 58;
+    const barW = width - barX - 84;
+    const barH = 14;
+
+    ctx.save();
+    roundRectPath(ctx, barX, barY, barW, barH, 7);
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fill();
+    ctx.restore();
+
+    const fillW = Math.max(8, Math.round(barW * ((Number(row.count) || 0) / maxCount)));
+    ctx.save();
+    roundRectPath(ctx, barX, barY, fillW, barH, 7);
+    const barGradient = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
+    barGradient.addColorStop(0, color);
+    barGradient.addColorStop(1, '#5865f2');
+    ctx.fillStyle = barGradient;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.fillStyle = '#949ba4';
+  ctx.font = `500 18px ${UI_FONT}`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('Domain \u2022 trained on your server', 60, height - 46);
+  ctx.restore();
+
+  return canvas.toBuffer('image/png');
+}
+
 module.exports = {
   generateMeme,
   generateQuoteCard,
   generateDemotivational,
   generateChatScreenshot,
+  generateComic,
+  generateWrapped,
 };
