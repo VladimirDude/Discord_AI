@@ -1,11 +1,9 @@
 <div align="center">
 
-# DOMAIN
+# DOMAIN 🥶
 
-### your server, but it talks back.
+### a discord bot that learns off of your conversations
 
-A Discord bot that learns how your server talks and turns it into<br>
-memes, questionable sentences, comics, games and absolute nonsense.
 
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-9370DB?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![Discord.js](https://img.shields.io/badge/Discord.js-v14-5865F2?style=for-the-badge&logo=discord&logoColor=white)
@@ -22,36 +20,38 @@ memes, questionable sentences, comics, games and absolute nonsense.
 
 ---
 
-## What is Domain?
+## what is Domain?
 
-Ever wondered what would happen if your entire Discord server became a bot? That’s Domain. Give it a channel to learn from and it starts picking up your server’s vocabulary, inside jokes and wonderfully questionable grammar. It can make memes, generate arguments, write verses and occasionally say something that actually makes sense.
+Domain learns off of the messages sent in your discord server, and uses markox to generate new ones, 
+it can also make memes, generate conversations between users, write songs, and reuse images (and gifs) sent in the server 
 
-No OpenAI API key, no LLM subscription. Just Markov chains, SQLite and whatever your server has been saying. Every server gets its own brain.
+No api key required, server has its own brain, stored locally using sqlite
 
-## ✦ What can it do?
+## ✦ what can it do?
 
-| | Feature | Description |
-| :---: | :--- | :--- |
-| 🧠 | **Server-trained brain** | Learns how your server talks, down to individual members’ vocabulary. |
-| 🎨 | **Native image rendering** | Makes Impact memes, quote cards, fake arguments, comics and more. |
-| 🎮 | **Interactive games** | Think you know your friends? Guess who actually said a quote. |
-| 🎵 | **Creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
-| 🎞️ | **Media library** | Remembers image and GIF links for future meme material. |
-| 💬 | **Automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
-| 🌐 | **Unicode rendering** | Bundled Armenian and symbol fallback fonts, with emoji image rendering. |
-| ⚙️ | **Two command interfaces** | Slash commands and `d.` prefix commands. |
-| 🔒 | **Channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
-| 💾 | **Persistent storage** | SQLite-backed messages, media, emojis and settings. |
+| feature | description |
+| :--- | :--- |
+| **server-trained brain** | Learns how your server talks, down to individual members’ vocabulary. |
+| **Native image rendering** | Makes Impact memes, quote cards, fake arguments, comics and more. |
+| **Interactive games** | Think you know your friends? Guess who actually said a quote. |
+| **Creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
+| **Media library** | Remembers image and GIF links for future meme material. |
+| **Automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
+| **Unicode rendering** | Bundled Armenian and symbol fallback fonts, with emoji image rendering. |
+| **Two command interfaces** | Slash commands and `d.` prefix commands. |
+| **Channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
+| **Persistent storage** | SQLite-backed messages, media, emojis and settings. |
 
-## Quick start
+## quick start
 
-### 01 — What you need
+### 01 — requirements
 
-- Node.js **22 or newer** and npm
-- A Discord application with a bot token
-- Permission to add the bot to a server
+- node.js **22 or newer** and npm
+- a discord application with a bot token 
 
-### 02 — Grab the code
+### 02 — installation
+
+#### source 
 
 ```bash
 git clone https://github.com/VladimirDude/Discord_AI.git
@@ -60,9 +60,10 @@ npm install
 cp .env.example .env
 ```
 
-### 03 — Give it a token
 
-Open `.env` and fill these in:
+### 03 — give it your token
+
+open the `.env` and fill these in:
 
 ```dotenv
 DISCORD_TOKEN=your_bot_token
@@ -71,14 +72,12 @@ CLIENT_ID=your_application_id
 
 `DISCORD_TOKEN` is required at runtime. The example configuration also includes `CLIENT_ID`; current command registration uses the logged-in bot's ID.
 
-> [!IMPORTANT]
-> Keep your bot token private. Never commit a populated `.env` file.
 
-In the [Discord Developer Portal](https://discord.com/developers/applications), enable **Message Content Intent** and **Server Members Intent**. Invite the bot with the `bot` and `applications.commands` scopes.
+In the [discord developer portal](https://discord.com/developers/applications), enable **Message Content Intent** and **Server Members Intent**. Invite the bot with the `bot` and `applications.commands` scopes.
 
 Grant the bot View Channels, Send Messages, Read Message History, Attach Files, Embed Links and Add Reactions as needed for its features. Poll creation also requires permission to send polls.
 
-### 04 — Bring it to life
+### 04 — starting the bot
 
 ```bash
 npm start
@@ -86,19 +85,17 @@ npm start
 
 Domain registers slash commands per guild at startup and when joining a new guild.
 
-### 05 — Give it a brain
+### 05 — give it a brain
 
-In a channel you want Domain to learn from, run:
+In a channel you want domain to learn from run:
 
 ```text
-/learn count:2500
+/learn 
 ```
 
-That’s it. Try `/generate`, `/meme`, or just type `d.` to see what else it can do.
+Thats it. Try `/generate`, `/meme`, or just type `d.` to see what else it can do
 
 ## Commands
-
-23 ways to make your server a little more chaotic.
 
 All 23 slash commands have `d.` prefix counterparts. Member commands require an authorized channel. Square brackets indicate optional arguments; angle brackets indicate required arguments.
 
@@ -265,10 +262,6 @@ This checks the three main source files for syntax errors; it is not an integrat
 ---
 
 <div align="center">
-
-**D O M A I N**
-
-*no thoughts, just weighted probabilities.*
 
 [Source code](https://github.com/VladimirDude/Discord_AI) · [Issues](https://github.com/VladimirDude/Discord_AI/issues)
 
