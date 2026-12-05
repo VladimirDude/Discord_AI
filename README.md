@@ -90,7 +90,7 @@ Every consecutive bigram maps to its following token, producing true order-2 tra
 SQLite database: `./data/brain.db` (created automatically).
 
 Tables:
-
+ 
 - `messages` — learned chat per guild/channel/author
 - `allowed_channels` — strict channel allowlist
 - `media` — learned image URLs
