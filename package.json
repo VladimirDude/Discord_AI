@@ -1,0 +1,22 @@
+{
+  "name": "discord-nmarkov-meme-bot",
+  "version": "1.0.0",
+  "description": "Discord bot with an order-2 trigram Markov brain and GenAI-style Impact memes",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "check": "node --check src/index.js && node --check src/brain.js && node --check src/meme.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.61",
+    "better-sqlite3": "^13.2.0",
+    "discord.js": "^14.16.0",
+    "dotenv": "^16.4.5"
+  },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true
+  }
+}

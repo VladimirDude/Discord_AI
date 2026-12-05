@@ -1,0 +1,1224 @@
+'use strict';
+
+require('dotenv').config();
+
+const {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  PermissionFlagsBits,
+  SlashCommandBuilder,
+  EmbedBuilder,
+  AttachmentBuilder,
+  Routes,
+  Events,
+} = require('discord.js');
+
+const brain = require('./brain');
+const meme = require('./meme');
+
+const TOKEN = process.env.DISCORD_TOKEN;
+if (!TOKEN) {
+  console.error('Missing DISCORD_TOKEN. Copy .env.example to .env and fill it in.');
+  process.exit(1);
+}
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+    GatewayIntentBits.GuildMembers,
+  ],
+  partials: [Partials.Channel, Partials.Message, Partials.GuildMember],
+});
+
+const RANDOM_REPLY_COOLDOWN_MS = 8000;
+const channelCooldowns = new Map();
+
+const commands = [
+  new SlashCommandBuilder()
+    .setName('help')
+    .setDescription('Learn what Domain is and see every command'),
+
+  new SlashCommandBuilder()
+    .setName('meme')
+    .setDescription('Create an Impact-style meme using the server brain')
+    .addUserOption((option) =>
+      option.setName('user').setDescription('Use this user avatar as the background').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('generate')
+    .setDescription('Generate a spliced Markov sentence from this server')
+    .addStringOption((option) =>
+      option.setName('seed').setDescription('Optional word to seed the sentence').setRequired(false),
+    )
+    .addStringOption((option) =>
+      option.setName('begin').setDescription('Optional phrase the sentence should start with').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('event')
+    .setDescription('Generate one message matching a mood or emotion')
+    .addStringOption((option) =>
+      option
+        .setName('emotion')
+        .setDescription('Mood, e.g. happy, sad, angry, hype, bored, confused, love, fear, chill')
+        .setRequired(true),
+    )
+    .addStringOption((option) =>
+      option.setName('begin').setDescription('Optional phrase the message should start with').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('impersonate')
+    .setDescription("Send one message generated in a user's style")
+    .addUserOption((option) =>
+      option.setName('user').setDescription('The user to impersonate').setRequired(true),
+    )
+    .addStringOption((option) =>
+      option.setName('seed').setDescription('Optional word to seed the sentence').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('quote')
+    .setDescription('Render a dark Discord quote card from a user')
+    .addUserOption((option) =>
+      option.setName('user').setDescription('User to quote (defaults to you)').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('demotivate')
+    .setDescription('Render a classic demotivational poster from the server brain')
+    .addUserOption((option) =>
+      option.setName('user').setDescription("Use this user's avatar as the background").setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('gif')
+    .setDescription('Send a random learned server GIF with a Markov caption')
+    .addStringOption((option) =>
+      option.setName('seed').setDescription('Optional word to seed the caption').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('roast')
+    .setDescription('Generate a savage one-liner directed at a user')
+    .addUserOption((option) =>
+      option.setName('user').setDescription('The user to roast').setRequired(true),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('vs')
+    .setDescription('Simulate a 4-line argument between two users')
+    .addUserOption((option) =>
+      option.setName('user1').setDescription('First user').setRequired(true),
+    )
+    .addUserOption((option) =>
+      option.setName('user2').setDescription('Second user').setRequired(true),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('poll')
+    .setDescription('Post a 2-option Markov-generated poll'),
+
+  new SlashCommandBuilder()
+    .setName('8ball')
+    .setDescription('Ask the server brain a question')
+    .addStringOption((option) =>
+      option.setName('question').setDescription('Your question').setRequired(true),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('stats')
+    .setDescription('Show brain, emoji, GIF, and channel statistics for this server'),
+
+  new SlashCommandBuilder()
+    .setName('learn')
+    .setDescription('Authorize this channel and deep-learn its history (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addIntegerOption((option) =>
+      option
+        .setName('count')
+        .setDescription('How many recent messages to learn (100-5000, default 2500)')
+        .setRequired(false)
+        .setMinValue(100)
+        .setMaxValue(5000),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('unlearn')
+    .setDescription('Revoke this channel from the bot and stop learning here (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+
+  new SlashCommandBuilder()
+    .setName('chance')
+    .setDescription('Set random reply chance for this server (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addIntegerOption((option) =>
+      option
+        .setName('percent')
+        .setDescription('Random reply chance from 0 to 25 (default 3)')
+        .setRequired(true)
+        .setMinValue(0)
+        .setMaxValue(25),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('reactchance')
+    .setDescription('Set random emoji reaction chance for this server (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addIntegerOption((option) =>
+      option
+        .setName('percent')
+        .setDescription('Random reaction chance from 0 to 50 (default 3)')
+        .setRequired(true)
+        .setMinValue(0)
+        .setMaxValue(50),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('wipe')
+    .setDescription('Erase all learned messages, media, GIFs, and emojis (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+];
+
+const ROAST_OPENERS = [
+  (name) => `${name} really out here`,
+  (name) => `${name} woke up and chose`,
+  (name) => `somebody tell ${name} that`,
+  (name) => `${name} is the human embodiment of`,
+  (name) => `${name} typed that with a straight face and`,
+];
+
+const VERDICTS = ['yes', 'no', 'maybe', 'definitely', 'nah'];
+
+function isAdmin(ctx) {
+  return Boolean(
+    ctx.memberPermissions &&
+      ctx.memberPermissions.has(PermissionFlagsBits.Administrator),
+  );
+}
+
+function isChannelAllowed(ctx) {
+  if (!ctx.guildId || !ctx.channelId) return false;
+  return brain.isChannelAllowed(ctx.guildId, ctx.channelId);
+}
+
+function normalizePayload(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const { ephemeral, ...rest } = payload;
+  if (!rest.allowedMentions) rest.allowedMentions = { repliedUser: false };
+  return rest;
+}
+
+function wrapInteraction(interaction) {
+  return {
+    isPrefix: false,
+    interaction,
+    guild: interaction.guild,
+    guildId: interaction.guildId,
+    channel: interaction.channel,
+    channelId: interaction.channelId,
+    user: interaction.user,
+    member: interaction.member,
+    memberPermissions: interaction.memberPermissions,
+    get deferred() {
+      return interaction.deferred;
+    },
+    get replied() {
+      return interaction.replied;
+    },
+    options: {
+      getUser: (name, required) => interaction.options.getUser(name, required),
+      getString: (name) => interaction.options.getString(name),
+      getInteger: (name, required) => interaction.options.getInteger(name, required),
+    },
+    reply: (payload) => interaction.reply(payload),
+    deferReply: (options) => interaction.deferReply(options),
+    editReply: (payload) => interaction.editReply(payload),
+  };
+}
+
+function createPrefixContext(message, args) {
+  const mentions = [...(message.mentions && message.mentions.users ? message.mentions.users.values() : [])];
+  const cleanArgs = args.filter((arg) => !/^<@!?\d+>$/.test(arg));
+
+  const options = {
+    getUser(name) {
+      if (name === 'user2') return mentions[1] || null;
+      return mentions[0] || null;
+    },
+    getString() {
+      return cleanArgs.join(' ').trim() || null;
+    },
+    getInteger() {
+      const match = args.join(' ').match(/-?\d+/);
+      return match ? Number(match[0]) : null;
+    },
+  };
+
+  return {
+    isPrefix: true,
+    message,
+    guild: message.guild,
+    guildId: message.guild ? message.guild.id : null,
+    channel: message.channel,
+    channelId: message.channel ? message.channel.id : null,
+    user: message.author,
+    member: message.member,
+    memberPermissions: message.member ? message.member.permissions : null,
+    deferred: false,
+    replied: false,
+    options,
+    async reply(payload) {
+      this.replied = true;
+      return message.reply(normalizePayload(payload));
+    },
+    async deferReply() {
+      this.deferred = true;
+    },
+    async editReply(payload) {
+      this.replied = true;
+      return message.reply(normalizePayload(payload));
+    },
+  };
+}
+
+function collectImageUrls(message) {
+  const urls = new Set();
+  if (message.attachments) {
+    for (const attachment of message.attachments.values()) {
+      const contentType = attachment.contentType || '';
+      const looksLikeImage =
+        contentType.startsWith('image/') ||
+        /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i.test(attachment.name || attachment.url || '');
+      if (looksLikeImage && attachment.url) urls.add(attachment.url);
+    }
+  }
+  for (const embed of message.embeds || []) {
+    if (embed.image && embed.image.url) urls.add(embed.image.url);
+    if (embed.thumbnail && embed.thumbnail.url) urls.add(embed.thumbnail.url);
+  }
+  if (message.content) {
+    const matches = message.content.match(/https?:\/\/\S+?\.(?:png|jpe?g|gif|webp)(?:\?\S*)?/gi);
+    if (matches) for (const url of matches) urls.add(url);
+  }
+  return [...urls];
+}
+
+async function collectGifUrls(message) {
+  const candidates = new Set();
+
+  if (message.attachments) {
+    for (const attachment of message.attachments.values()) {
+      if (attachment.url) candidates.add(attachment.url);
+    }
+  }
+
+  for (const embed of message.embeds || []) {
+    const direct = brain.extractGifFromEmbed(embed);
+    if (direct) candidates.add(direct);
+    const embedCandidates = [
+      embed.thumbnail && embed.thumbnail.url,
+      embed.video && embed.video.url,
+      embed.image && embed.image.url,
+      embed.url,
+    ];
+    for (const candidate of embedCandidates) {
+      if (candidate) candidates.add(candidate);
+    }
+  }
+
+  if (message.content) {
+    const matches = message.content.match(/https?:\/\/\S+/gi);
+    if (matches) for (const url of matches) candidates.add(url);
+  }
+
+  const resolved = await Promise.all(
+    [...candidates].map(async (candidate) => {
+      try {
+        return await brain.resolveGifUrl(candidate);
+      } catch {
+        return null;
+      }
+    }),
+  );
+
+  const urls = new Set();
+  for (const url of resolved) {
+    if (url && brain.isGifUrl(url)) urls.add(url);
+  }
+  return [...urls];
+}
+
+function saveMediaFromMessage(message) {
+  if (!message.guildId || !message.channelId || !message.author) return 0;
+  let saved = 0;
+  for (const url of collectImageUrls(message)) {
+    if (brain.saveMedia(message.guildId, message.channelId, url, message.author.id, message.createdTimestamp)) {
+      saved += 1;
+    }
+  }
+  return saved;
+}
+
+async function saveGifFromMessage(message) {
+  if (!message.guildId || !message.channelId || !message.author) return 0;
+  let saved = 0;
+  for (const url of await collectGifUrls(message)) {
+    if (brain.saveGif(message.guildId, message.channelId, url, message.author.id, message.createdTimestamp)) {
+      saved += 1;
+    }
+  }
+  return saved;
+}
+
+async function fetchRecentMessages(channel, limit) {
+  const collected = [];
+  let before;
+  while (collected.length < limit) {
+    const batchSize = Math.min(100, limit - collected.length);
+    const options = { limit: batchSize };
+    if (before) options.before = before;
+    const batch = await channel.messages.fetch(options);
+    if (batch.size === 0) break;
+    for (const message of batch.values()) collected.push(message);
+    before = batch.last().id;
+    if (batch.size < batchSize) break;
+  }
+  return collected.slice(0, limit);
+}
+
+async function pickRandomMemberAvatar(guild) {
+  let members = [...guild.members.cache.values()].filter((m) => !m.user.bot);
+  if (members.length === 0) {
+    try {
+      await guild.members.fetch({ limit: 100 });
+    } catch {
+      /* ignore */
+    }
+    members = [...guild.members.cache.values()].filter((m) => !m.user.bot);
+  }
+  if (members.length === 0) return null;
+  const member = members[Math.floor(Math.random() * members.length)];
+  return member.user.displayAvatarURL({ size: 1024, extension: 'png' });
+}
+
+async function resolveMemeBackground(ctx) {
+  const target = ctx.options.getUser('user');
+  if (target) {
+    return target.displayAvatarURL({ size: 1024, extension: 'png', forceStatic: true });
+  }
+
+  const learned = brain.getRandomMedia(ctx.guildId);
+  if (learned) return learned;
+
+  const memberAvatar = await pickRandomMemberAvatar(ctx.guild);
+  if (memberAvatar) return memberAvatar;
+
+  return ctx.user.displayAvatarURL({ size: 1024, extension: 'png', forceStatic: true });
+}
+
+function formatTimestamp(date) {
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function truncate(value, max) {
+  const text = String(value || '').trim();
+  if (text.length <= max) return text;
+  return `${text.slice(0, Math.max(0, max - 1)).trimEnd()}\u2026`;
+}
+
+async function handleLearn(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/learn`.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply({ ephemeral: true });
+
+  const guildId = ctx.guildId;
+  const channelId = ctx.channelId;
+  const rawCount = ctx.options.getInteger('count');
+  const requested = rawCount === null || rawCount === undefined ? 2500 : rawCount;
+  const limit = Math.min(5000, Math.max(100, requested));
+
+  brain.addAllowedChannel(guildId, channelId);
+
+  const recent = await fetchRecentMessages(ctx.channel, limit);
+  const entries = [];
+  let mediaSaved = 0;
+  let gifsSaved = 0;
+
+  for (const message of recent) {
+    if (!message.author || message.author.bot) continue;
+    const isPrefixCommand = /^d\./i.test((message.content || '').trim());
+    if (!isPrefixCommand && message.content && message.content.trim()) {
+      entries.push({
+        messageId: message.id,
+        authorId: message.author.id,
+        content: message.content,
+        createdAt: message.createdTimestamp,
+      });
+    }
+    mediaSaved += saveMediaFromMessage(message);
+    gifsSaved += await saveGifFromMessage(message);
+  }
+
+  const learned = brain.learnMessages(guildId, channelId, entries);
+
+  await ctx.editReply({
+    content: [
+      `Authorized <#${channelId}> for the Markov brain.`,
+      `Deep-learned **${learned}** new human messages from the last ${recent.length} fetched (requested ${limit}).`,
+      `Saved **${mediaSaved}** new image reference(s) and **${gifsSaved}** new GIF(s).`,
+    ].join('\n'),
+  });
+}
+
+async function handleUnlearn(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/unlearn`.',
+      ephemeral: true,
+    });
+  }
+
+  const removed = brain.removeAllowedChannel(ctx.guildId, ctx.channelId);
+  await ctx.reply({
+    content: removed
+      ? `Revoked <#${ctx.channelId}>. The bot will ignore it from now on.`
+      : `<#${ctx.channelId}> was not authorized.`,
+    ephemeral: true,
+  });
+}
+
+async function handleGenerate(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  let seed = ctx.options.getString('seed') || undefined;
+  let begin = ctx.options.getString('begin') || undefined;
+
+  if (ctx.isPrefix) {
+    const raw = (begin || seed || '').trim();
+    if (/^seed:/i.test(raw)) {
+      seed = raw.slice(5).trim() || undefined;
+      begin = undefined;
+    } else if (raw) {
+      begin = raw;
+      seed = undefined;
+    }
+  } else if (begin) {
+    seed = undefined;
+  }
+
+  const text = brain.generateText(ctx.guildId, seed, begin);
+
+  await ctx.editReply(
+    text || 'I have not learned enough from this server yet. An admin should run `/learn` in an active channel.',
+  );
+}
+
+async function handleEvent(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const emotion = (ctx.options.getString('emotion') || '').trim();
+  if (!emotion) {
+    return ctx.reply({ content: 'Usage: `d.event <emotion>`', ephemeral: true });
+  }
+
+  await ctx.deferReply();
+
+  const begin = ctx.isPrefix ? undefined : ctx.options.getString('begin') || undefined;
+  const text =
+    brain.generateEventText(ctx.guildId, emotion, begin) ||
+    brain.generateText(ctx.guildId);
+
+  await ctx.editReply(
+    text || 'The brain has not learned enough to feel that yet.',
+  );
+}
+
+async function handleMeme(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const topText = brain.generateText(ctx.guildId) || 'WHEN THE BRAIN IS EMPTY';
+  const bottomText = brain.generateText(ctx.guildId) || 'AND THE MEMES RUN DRY';
+  const imageUrl = await resolveMemeBackground(ctx);
+
+  const buffer = await meme.generateMeme({
+    imageUrl,
+    topText,
+    bottomText,
+  });
+
+  const attachment = new AttachmentBuilder(buffer, { name: 'meme.png' });
+  await ctx.editReply({ files: [attachment] });
+}
+
+async function handleImpersonate(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const target = ctx.options.getUser('user', true);
+  if (!target) {
+    return ctx.reply({ content: 'Usage: `d.impersonate @user [seed]`', ephemeral: true });
+  }
+
+  await ctx.deferReply();
+
+  const seed = ctx.options.getString('seed');
+  const text = brain.generateForUser(ctx.guildId, target.id, seed || undefined);
+
+  await ctx.editReply(
+    text ||
+      `I have not learned enough from ${target.username} yet. An admin should run \`/learn\` in an active channel.`,
+  );
+}
+
+async function handleQuote(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const target = ctx.options.getUser('user') || ctx.user;
+  const member = ctx.guild.members.cache.get(target.id);
+  const displayName = member ? member.displayName : target.displayName || target.username;
+  const quote =
+    brain.generateForUser(ctx.guildId, target.id) ||
+    brain.generateText(ctx.guildId) ||
+    'the brain is empty, but the vibe is not';
+
+  const buffer = await meme.generateQuoteCard({
+    avatarUrl: target.displayAvatarURL({ size: 256, extension: 'png', forceStatic: true }),
+    displayName,
+    timestamp: formatTimestamp(new Date()),
+    quote,
+  });
+
+  const attachment = new AttachmentBuilder(buffer, { name: 'quote.png' });
+  await ctx.editReply({ files: [attachment] });
+}
+
+async function handleDemotivate(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const target = ctx.options.getUser('user');
+  let imageUrl = target
+    ? target.displayAvatarURL({ size: 1024, extension: 'png', forceStatic: true })
+    : brain.getRandomMedia(ctx.guildId);
+
+  if (!imageUrl) {
+    imageUrl = ctx.user.displayAvatarURL({ size: 1024, extension: 'png', forceStatic: true });
+  }
+
+  const title = brain.generateText(ctx.guildId) || 'WHEN THE SERVER LEARNS NOTHING';
+  const subtitle = brain.generateText(ctx.guildId) || 'AND THE MEMES STILL FLOW';
+
+  const buffer = await meme.generateDemotivational({ imageUrl, title, subtitle });
+  const attachment = new AttachmentBuilder(buffer, { name: 'demotivate.png' });
+  await ctx.editReply({ files: [attachment] });
+}
+
+async function downloadGifBuffer(url) {
+  try {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'DiscordMemeBot/1.0 (+https://discord.com)' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return buffer.length > 0 ? buffer : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleGif(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const seed = ctx.options.getString('seed');
+  const caption =
+    brain.generateText(ctx.guildId, seed || undefined) ||
+    'the archives are empty, but the gif speaks for itself';
+
+  const gif = brain.getRandomGif(ctx.guildId);
+  if (gif && brain.isGifUrl(gif)) {
+    const buffer = await downloadGifBuffer(gif);
+    if (buffer) {
+      const attachment = new AttachmentBuilder(buffer, {
+        name: 'meme.gif',
+        description: caption,
+      });
+      await ctx.editReply({ content: caption, files: [attachment] });
+    } else {
+      await ctx.editReply({ content: `${caption}\n${gif}` });
+    }
+    return;
+  }
+
+  await ctx.editReply({
+    content: `${caption}\nNo GIFs have been learned yet — an admin can run \`/learn\` in a channel where GIFs are shared.`,
+  });
+}
+
+async function handleRoast(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const target = ctx.options.getUser('user', true);
+  if (!target) {
+    return ctx.reply({ content: 'Usage: `d.roast @user`', ephemeral: true });
+  }
+
+  await ctx.deferReply();
+
+  const userLine = brain.generateForUser(ctx.guildId, target.id);
+  const serverLine = brain.generateText(ctx.guildId);
+  const opener = ROAST_OPENERS[Math.floor(Math.random() * ROAST_OPENERS.length)](target.username);
+  const body = userLine || serverLine || 'pure unfiltered nonsense';
+  const tail = serverLine && serverLine !== body ? ` ${serverLine}` : '';
+
+  await ctx.editReply({
+    content: `${opener} ${body}${tail}`,
+    allowedMentions: { users: [target.id], repliedUser: false },
+  });
+}
+
+async function handleVs(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const user1 = ctx.options.getUser('user1', true);
+  const user2 = ctx.options.getUser('user2', true);
+  if (!user1 || !user2) {
+    return ctx.reply({ content: 'Usage: `d.vs @user1 @user2`', ephemeral: true });
+  }
+
+  await ctx.deferReply();
+
+  const colors = ['#57f287', '#eb459e'];
+  const messages = [];
+  for (let index = 0; index < 4; index += 1) {
+    const user = index % 2 === 0 ? user1 : user2;
+    const member = ctx.guild.members.cache.get(user.id);
+    const displayName = member ? member.displayName : user.displayName || user.username;
+    const line =
+      brain.generateForUser(ctx.guildId, user.id) ||
+      brain.generateText(ctx.guildId) ||
+      '...';
+    messages.push({
+      displayName,
+      avatarUrl: user.displayAvatarURL({ size: 128, extension: 'png', forceStatic: true }),
+      content: line,
+      color: colors[index % 2],
+      timestamp: formatTimestamp(new Date(Date.now() + index * 60 * 1000)),
+    });
+  }
+
+  const buffer = await meme.generateChatScreenshot({
+    messages,
+    channelName: `${user1.username} vs ${user2.username}`,
+  });
+
+  const attachment = new AttachmentBuilder(buffer, { name: 'vs.png' });
+  await ctx.editReply({ files: [attachment] });
+}
+
+async function handlePoll(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const question = truncate(
+    brain.generateText(ctx.guildId) || 'what does the server think',
+    300,
+  );
+  let optionA = truncate(brain.generateText(ctx.guildId) || 'yes, obviously', 55);
+  let optionB = truncate(brain.generateText(ctx.guildId) || 'no, absolutely not', 55);
+
+  if (optionA.toLowerCase() === optionB.toLowerCase()) {
+    optionB = optionA.toLowerCase() === 'yes, obviously' ? 'no, absolutely not' : 'yes, obviously';
+  }
+
+  await ctx.reply({
+    poll: {
+      question: { text: question },
+      answers: [{ text: optionA }, { text: optionB }],
+      duration: 24,
+      allowMultiselect: false,
+    },
+    allowedMentions: { parse: [] },
+  });
+}
+
+async function handle8ball(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const question = ctx.options.getString('question');
+  if (!question) {
+    return ctx.reply({ content: 'Usage: `d.8ball <question>`', ephemeral: true });
+  }
+
+  await ctx.deferReply();
+
+  const text =
+    brain.generateText(ctx.guildId, question) ||
+    brain.generateText(ctx.guildId) ||
+    'the server has no thoughts on that';
+  const verdict = VERDICTS[Math.floor(Math.random() * VERDICTS.length)];
+
+  await ctx.editReply({
+    content: `> ${question}\n${text} — ${verdict}`,
+    allowedMentions: { parse: [] },
+  });
+}
+
+async function handleChance(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/chance`.',
+      ephemeral: true,
+    });
+  }
+
+  const percent = ctx.options.getInteger('percent', true);
+  if (percent === null || percent === undefined || percent < 0 || percent > 25) {
+    return ctx.reply({
+      content: 'Chance must be between 0% and 25%.',
+      ephemeral: true,
+    });
+  }
+
+  brain.setChance(ctx.guildId, percent);
+  await ctx.reply({
+    content: `Random reply chance set to **${percent}%**.`,
+    ephemeral: true,
+  });
+}
+
+async function handleReactChance(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/reactchance`.',
+      ephemeral: true,
+    });
+  }
+
+  const percent = ctx.options.getInteger('percent', true);
+  if (percent === null || percent === undefined || percent < 0 || percent > 50) {
+    return ctx.reply({
+      content: 'React chance must be between 0% and 50%.',
+      ephemeral: true,
+    });
+  }
+
+  brain.setReactChance(ctx.guildId, percent);
+  await ctx.reply({
+    content: `Random emoji reaction chance set to **${percent}%**.`,
+    ephemeral: true,
+  });
+}
+
+async function handleWipe(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/wipe`.',
+      ephemeral: true,
+    });
+  }
+
+  const result = brain.wipeGuild(ctx.guildId);
+  await ctx.reply({
+    content: [
+      'Server brain wiped for a clean reset.',
+      `Deleted **${result.messages}** message(s), **${result.media}** media, **${result.gifs}** GIF(s), and **${result.emojis}** emoji(s).`,
+      'Authorized channels and settings were kept.',
+    ].join('\n'),
+    ephemeral: true,
+  });
+}
+
+async function handleStats(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const stats = brain.getStats(ctx.guildId);
+  const channels = brain.getAllowedChannels(ctx.guildId);
+
+  const embed = new EmbedBuilder()
+    .setTitle('Domain Brain Stats')
+    .setColor(0x2b2d31)
+    .addFields(
+      { name: 'Learned messages', value: String(stats.messages), inline: true },
+      { name: 'Vocabulary size', value: String(stats.vocabulary), inline: true },
+      { name: 'Authorized channels', value: String(stats.channels), inline: true },
+      { name: 'Saved media', value: String(stats.media), inline: true },
+      { name: 'Saved GIFs', value: String(stats.gifs), inline: true },
+      { name: 'Learned emojis', value: String(stats.emojis), inline: true },
+      { name: 'Random reply chance', value: `${stats.chance}%`, inline: true },
+      { name: 'Random react chance', value: `${stats.reactChance}%`, inline: true },
+    );
+
+  if (channels.length > 0) {
+    embed.addFields({
+      name: 'Channel allowlist',
+      value: channels.map((id) => `<#${id}>`).join(', ').slice(0, 1024),
+    });
+  }
+
+  await ctx.reply({ embeds: [embed], ephemeral: true });
+}
+
+async function handleHelp(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  const memberCommands = [
+    '`/meme [user]` / `d.meme` — Impact meme from the brain',
+    '`/generate [seed] [begin]` / `d.generate [phrase]` — spliced Markov sentence, optionally starting with a phrase',
+    '`/event <emotion> [begin]` / `d.event <emotion>` — one message matching a mood',
+    '`/impersonate <user> [seed]` / `d.impersonate @user` — one message in their voice',
+    '`/quote [user]` / `d.quote @user` — dark quote card',
+    '`/demotivate [user]` / `d.demotivate` — demotivational poster',
+    '`/gif [seed]` / `d.gif` — learned GIF + caption',
+    '`/roast <user>` / `d.roast @user` — savage one-liner',
+    '`/vs <user1> <user2>` / `d.vs @a @b` — Discord chat screenshot of a fake argument',
+    '`/poll` / `d.poll` — native Discord poll from the brain',
+    '`/8ball <question>` / `d.8ball` — verdict from the brain',
+    '`/stats` / `d.stats` — server brain stats',
+    '`/help` / `d.` — this menu',
+  ].join('\n');
+
+  const adminCommands = [
+    '`/learn [count]` / `d.learn [count]` — authorize + deep learn this channel',
+    '`/unlearn` / `d.unlearn` — revoke this channel',
+    '`/chance <percent>` / `d.chance 5` — random reply chance (0-25%)',
+    '`/reactchance <percent>` / `d.reactchance 10` — random reaction chance (0-50%)',
+    '`/wipe` / `d.wipe` — erase learned messages, media, GIFs, emojis',
+  ].join('\n');
+
+  const embed = new EmbedBuilder()
+    .setTitle('Domain')
+    .setColor(0x2b2d31)
+    .setThumbnail(client.user.displayAvatarURL())
+    .setDescription(
+      '**Domain** is a server-trained Markov & meme brain. It learns how your server talks, then splices it into fresh sentences, images, roasts, and chaos.\n\nEverything works inside `/learn`-authorized channels, and every command has a `d.` prefix twin.',
+    )
+    .addFields(
+      { name: 'Member Commands', value: memberCommands },
+      { name: 'Admin Commands', value: adminCommands },
+      {
+        name: 'd. Prefix',
+        value:
+          'Use `d.` in an authorized channel: `d.meme`, `d.8ball are we cooked?`, `d.quote @user`, `d.event hype`, or just `d.` for this menu. `d.generate when the` starts the sentence with that phrase (use `d.generate seed:<word>` to seed instead).',
+      },
+    )
+    .setFooter({ text: 'Domain • trained on your server' });
+
+  await ctx.reply({ embeds: [embed] });
+}
+
+const COMMAND_HANDLERS = {
+  help: handleHelp,
+  meme: handleMeme,
+  generate: handleGenerate,
+  event: handleEvent,
+  impersonate: handleImpersonate,
+  quote: handleQuote,
+  demotivate: handleDemotivate,
+  gif: handleGif,
+  roast: handleRoast,
+  vs: handleVs,
+  poll: handlePoll,
+  '8ball': handle8ball,
+  stats: handleStats,
+  learn: handleLearn,
+  unlearn: handleUnlearn,
+  chance: handleChance,
+  reactchance: handleReactChance,
+  wipe: handleWipe,
+};
+
+const ADMIN_COMMANDS = new Set(['learn', 'unlearn', 'chance', 'reactchance', 'wipe']);
+const VALID_PREFIX_COMMANDS = new Set(Object.keys(COMMAND_HANDLERS));
+
+async function handleUnknownPrefix(ctx, command) {
+  const template = ROAST_OPENERS[Math.floor(Math.random() * ROAST_OPENERS.length)];
+  const line = brain.generateText(ctx.guildId);
+  const base = template(ctx.user.username);
+  const content = line
+    ? `${base} \`d.${command}\` and then ${line}`
+    : `${base} \`d.${command}\` like that is a real command. it is not.`;
+  await ctx.reply({ content, allowedMentions: { repliedUser: false } });
+}
+
+async function handlePrefixMessage(message) {
+  const raw = (message.content || '').trim();
+  if (!/^d\./i.test(raw)) return false;
+
+  const guildId = message.guild.id;
+  const channelId = message.channel.id;
+  const allowed = brain.isChannelAllowed(guildId, channelId);
+
+  const rest = raw.slice(2).trim();
+  const spaceIndex = rest.search(/\s/);
+  const commandRaw = spaceIndex === -1 ? rest : rest.slice(0, spaceIndex);
+  const argString = spaceIndex === -1 ? '' : rest.slice(spaceIndex + 1).trim();
+  const command = commandRaw.toLowerCase();
+  const args = argString ? argString.split(/\s+/).filter(Boolean) : [];
+  const ctx = createPrefixContext(message, args);
+
+  if (!command) {
+    if (allowed) await handleHelp(ctx);
+    return true;
+  }
+
+  if (!VALID_PREFIX_COMMANDS.has(command)) {
+    if (allowed) await handleUnknownPrefix(ctx, command);
+    return true;
+  }
+
+  if (!allowed && command !== 'learn') return true;
+
+  if (ADMIN_COMMANDS.has(command) && !isAdmin(ctx)) {
+    await ctx.reply({
+      content: `Only server administrators can use \`d.${command}\`.`,
+      ephemeral: true,
+    });
+    return true;
+  }
+
+  try {
+    await COMMAND_HANDLERS[command](ctx);
+  } catch (error) {
+    console.error(`Error handling d.${command}:`, error);
+    try {
+      await ctx.reply({ content: 'Something went wrong while running that command.', ephemeral: true });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  return true;
+}
+
+async function registerGuildCommands() {
+  const body = commands.map((command) => command.toJSON());
+  let registered = 0;
+
+  for (const guild of client.guilds.cache.values()) {
+    try {
+      await client.rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), { body });
+      registered += 1;
+    } catch (error) {
+      console.error(`Failed to register guild commands for ${guild.id}:`, error.message);
+    }
+  }
+
+  console.log(`Registered ${body.length} slash commands in ${registered} guild(s).`);
+}
+
+let readyHandled = false;
+
+async function onClientReady() {
+  if (readyHandled) return;
+  readyHandled = true;
+
+  console.log(`Logged in as ${client.user.tag}`);
+
+  const purgedGifs = brain.purgeGifUrls();
+  if (purgedGifs > 0) {
+    console.log(`Purged ${purgedGifs} non-GIF/search URL(s) from the learned GIF library.`);
+  }
+
+  try {
+    await client.application.commands.set([]);
+  } catch (error) {
+    console.error('Failed to clear global slash commands:', error.message);
+  }
+
+  await registerGuildCommands();
+}
+
+client.once(Events.ClientReady, onClientReady);
+
+client.on(Events.GuildCreate, async (guild) => {
+  if (!client.user) return;
+  try {
+    await client.rest.put(Routes.applicationGuildCommands(client.user.id, guild.id), {
+      body: commands.map((command) => command.toJSON()),
+    });
+  } catch (error) {
+    console.error(`Failed to register commands for new guild ${guild.id}:`, error.message);
+  }
+});
+
+client.on('interactionCreate', async (interaction) => {
+  if (!interaction.isChatInputCommand()) return;
+
+  const handler = COMMAND_HANDLERS[interaction.commandName];
+  if (!handler) return;
+
+  const ctx = wrapInteraction(interaction);
+
+  try {
+    await handler(ctx);
+  } catch (error) {
+    console.error(`Error handling /${interaction.commandName}:`, error);
+
+    const payload = { content: 'Something went wrong while running that command.', ephemeral: true };
+    try {
+      if (interaction.deferred || interaction.replied) {
+        await interaction.editReply(payload);
+      } else {
+        await interaction.reply(payload);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+});
+
+client.on('messageCreate', async (message) => {
+  try {
+    if (!message.guild || !message.channel || message.author.bot) return;
+
+    const allowed = brain.isChannelAllowed(message.guild.id, message.channel.id);
+
+    if (allowed) {
+      const reactChance = brain.getReactChance(message.guild.id);
+      if (reactChance > 0 && Math.random() * 100 < reactChance) {
+        try {
+          await message.react(brain.getRandomEmoji(message.guild.id));
+        } catch {
+          /* ignore reaction failures */
+        }
+      }
+    }
+
+    const handledPrefix = await handlePrefixMessage(message);
+    if (handledPrefix) return;
+
+    if (!allowed) return;
+
+    if (message.content && message.content.trim()) {
+      brain.learnMessage(
+        message.guild.id,
+        message.channel.id,
+        message.author.id,
+        message.content,
+        message.createdTimestamp,
+        message.id,
+      );
+    }
+    saveMediaFromMessage(message);
+    await saveGifFromMessage(message);
+
+    const mentioned = message.mentions && message.mentions.users.has(client.user.id);
+    if (mentioned) {
+      const reply = brain.generateText(message.guild.id);
+      await message.reply({
+        content: reply || 'I have not learned enough from this channel yet.',
+        allowedMentions: { repliedUser: false },
+      });
+      return;
+    }
+
+    const chance = brain.getChance(message.guild.id);
+    if (chance <= 0) return;
+
+    const lastReply = channelCooldowns.get(message.channel.id) || 0;
+    if (Date.now() - lastReply < RANDOM_REPLY_COOLDOWN_MS) return;
+    if (Math.random() * 100 >= chance) return;
+
+    const reply = brain.generateText(message.guild.id);
+    if (!reply) return;
+
+    channelCooldowns.set(message.channel.id, Date.now());
+    await message.reply({ content: reply, allowedMentions: { parse: [] } });
+  } catch (error) {
+    console.error('messageCreate error:', error.message);
+  }
+});
+
+client.on('error', (error) => console.error('Client error:', error));
+process.on('unhandledRejection', (error) => console.error('Unhandled rejection:', error));
+
+client.login(TOKEN);
