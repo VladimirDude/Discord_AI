@@ -2,8 +2,10 @@
 
 # DOMAIN
 
-A self hosted, server trained discord bot that transforms conversations into<br>
-markov generated messages, memes, comics, games and more.
+### your server, but it talks back.
+
+A Discord bot that learns how your server talks and turns it into<br>
+memes, questionable sentences, comics, games and absolute nonsense.
 
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-9370DB?style=for-the-badge&logo=nodedotjs&logoColor=white)
 ![Discord.js](https://img.shields.io/badge/Discord.js-v14-5865F2?style=for-the-badge&logo=discord&logoColor=white)
@@ -14,42 +16,42 @@ markov generated messages, memes, comics, games and more.
 ![Model](https://img.shields.io/badge/Model-Order--2_Markov-9370DB?style=flat-square)
 ![Hosting](https://img.shields.io/badge/Hosting-Self--hosted-9370DB?style=flat-square)
 
-[Features](#features) · [Quick start](#quick-start) · [Commands](#commands) · [Architecture](#architecture) · [Data & privacy](#data--privacy)
+[Features](#-what-can-it-do) · [Quick start](#quick-start) · [Commands](#commands) · [Architecture](#architecture) · [Data & privacy](#data--privacy)
 
 </div>
 
 ---
 
-## what is Domain?
+## What is Domain?
 
-Domain learns from the conversations in authorized discord channels and builds a statistical model of how your community talks. It recombines learned vocabulary into new messages, generates images with native Canvas rendering, and turns server history into interactive entertainment.
+Ever wondered what would happen if your entire Discord server became a bot? That’s Domain. Give it a channel to learn from and it starts picking up your server’s vocabulary, inside jokes and wonderfully questionable grammar. It can make memes, generate arguments, write verses and occasionally say something that actually makes sense.
 
-No external LLM API is required for text generation. Each server has its own learned vocabulary and settings.
+No OpenAI API key, no LLM subscription. Just Markov chains, SQLite and whatever your server has been saying. Every server gets its own brain.
 
-## Features
+## ✦ What can it do?
 
 | | Feature | Description |
 | :---: | :--- | :--- |
-| 🧠 | **Server-trained brain** | Weighted order-2 Markov transitions, seed words, custom opening phrases and author-specific generation. |
-| 🎨 | **Native image rendering** | Impact memes, quote cards, demotivational posters, fictional arguments, comics and leaderboard cards. |
-| 🎮 | **Interactive games** | Guess the author of a mystery quote using Discord buttons. |
-| 🎵 | **Creative generation** | Mood-based messages, four-line rhyming verses and topic-based replies. |
-| 🎞️ | **Media library** | Learns image and GIF references from authorized channels. |
-| 💬 | **Automatic interaction** | Mention replies, configurable random replies and emoji reactions. |
+| 🧠 | **Server-trained brain** | Learns how your server talks, down to individual members’ vocabulary. |
+| 🎨 | **Native image rendering** | Makes Impact memes, quote cards, fake arguments, comics and more. |
+| 🎮 | **Interactive games** | Think you know your friends? Guess who actually said a quote. |
+| 🎵 | **Creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
+| 🎞️ | **Media library** | Remembers image and GIF links for future meme material. |
+| 💬 | **Automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
 | 🌐 | **Unicode rendering** | Bundled Armenian and symbol fallback fonts, with emoji image rendering. |
 | ⚙️ | **Two command interfaces** | Slash commands and `d.` prefix commands. |
-| 🔒 | **Channel-level controls** | Administrator-managed allowlist, configurable probabilities and server-wide data reset. |
+| 🔒 | **Channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
 | 💾 | **Persistent storage** | SQLite-backed messages, media, emojis and settings. |
 
 ## Quick start
 
-### 01 — Prerequisites
+### 01 — What you need
 
 - Node.js **22 or newer** and npm
 - A Discord application with a bot token
 - Permission to add the bot to a server
 
-### 02 — Installation
+### 02 — Grab the code
 
 ```bash
 git clone https://github.com/VladimirDude/Discord_AI.git
@@ -58,9 +60,9 @@ npm install
 cp .env.example .env
 ```
 
-### 03 — Configuration
+### 03 — Give it a token
 
-Populate `.env` using your Discord application credentials:
+Open `.env` and fill these in:
 
 ```dotenv
 DISCORD_TOKEN=your_bot_token
@@ -76,7 +78,7 @@ In the [Discord Developer Portal](https://discord.com/developers/applications), 
 
 Grant the bot View Channels, Send Messages, Read Message History, Attach Files, Embed Links and Add Reactions as needed for its features. Poll creation also requires permission to send polls.
 
-### 04 — Launch
+### 04 — Bring it to life
 
 ```bash
 npm start
@@ -84,7 +86,7 @@ npm start
 
 Domain registers slash commands per guild at startup and when joining a new guild.
 
-### 05 — Teach Domain
+### 05 — Give it a brain
 
 In a channel you want Domain to learn from, run:
 
@@ -92,9 +94,11 @@ In a channel you want Domain to learn from, run:
 /learn count:2500
 ```
 
-Then try `/generate`, `/meme`, or simply `d.` to open the help menu.
+That’s it. Try `/generate`, `/meme`, or just type `d.` to see what else it can do.
 
 ## Commands
+
+23 ways to make your server a little more chaotic.
 
 All 23 slash commands have `d.` prefix counterparts. Member commands require an authorized channel. Square brackets indicate optional arguments; angle brackets indicate required arguments.
 
@@ -167,6 +171,8 @@ Prefix argument parsing differs from slash command options. Use slash commands w
 
 ## Architecture
 
+For the nerds (hi). Here’s what happens between someone sending a message and Domain replying.
+
 ```mermaid
 flowchart TD
     A[Discord messages] --> B{Authorized channel?}
@@ -182,7 +188,7 @@ flowchart TD
     I --> J
 ```
 
-### The Markov brain
+### How does the brain actually work?
 
 Domain builds weighted transitions from pairs of consecutive tokens to their possible successors. Sentence boundaries are represented by special start and end tokens:
 
@@ -221,6 +227,8 @@ Discord_AI/
 
 ## Data & privacy
 
+A bot that learns from chat should be clear about what it remembers.
+
 Domain stores learned content locally in SQLite at `./data/brain.db` by default. Override the location with `BRAIN_DB_PATH`.
 
 | Data | Purpose |
@@ -236,9 +244,9 @@ Domain stores learned content locally in SQLite at `./data/brain.db` by default.
 
 Inform members before enabling learning. Learned quotes may reproduce actual messages, while generated arguments and impersonations are synthetic and should not be presented as authentic statements. Media rendering and GIF resolution may contact external image or GIF hosts.
 
-## Development
+## Hacking on Domain
 
-Run the JavaScript syntax checks:
+Changed something? Check that the JavaScript still parses:
 
 ```bash
 npm run check
@@ -260,7 +268,7 @@ This checks the three main source files for syntax errors; it is not an integrat
 
 **D O M A I N**
 
-*Trained on your server. Powered by its chaos.*
+*no thoughts, just weighted probabilities.*
 
 [Source code](https://github.com/VladimirDude/Discord_AI) · [Issues](https://github.com/VladimirDude/Discord_AI/issues)
 
