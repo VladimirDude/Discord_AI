@@ -6,11 +6,13 @@ const { GlobalFonts } = require('@napi-rs/canvas');
 
 const FONT_DIR = path.join(__dirname, '..', 'assets', 'fonts');
 const FONT_COVERAGE = require('../assets/fonts/coverage.json');
-
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const FONT_FACES = [
   { family: 'Domain Impact', file: 'Anton-Regular.ttf' },
   { family: 'Domain Sans', file: 'NotoSans-Regular.ttf' },
   { family: 'Domain Armenian', file: 'NotoSansArmenian-Regular.ttf' },
+  { family: 'Domain Arabic', file: 'NotoSansArabic-Regular.ttf' },
+  { family: 'Domain Hebrew', file: 'NotoSansHebrew-Regular.ttf' },
   { family: 'Domain Symbols', file: 'NotoSansSymbols-Regular.ttf' },
   { family: 'Domain Symbols 2', file: 'NotoSansSymbols2-Regular.ttf' },
   { family: 'Domain Math', file: 'NotoSansMath-Regular.ttf' },
@@ -18,9 +20,7 @@ const FONT_FACES = [
 
 for (const face of FONT_FACES) {
   const fontPath = path.join(FONT_DIR, face.file);
-  if (!fs.existsSync(fontPath)) {
-    throw new Error(`Required bundled font is missing: ${fontPath}`);
-  }
+  if (!fs.existsSync(fontPath)) throw new Error(`Required bundled font is missing: ${fontPath}`);
   if (!GlobalFonts.registerFromPath(fontPath, face.family)) {
     throw new Error(`Unable to register bundled font: ${fontPath}`);
   }
@@ -29,51 +29,99 @@ for (const face of FONT_FACES) {
 const FONT_STACK = '"Domain Impact"';
 const UI_FONT = '"Domain Sans"';
 const FALLBACK_FAMILIES = FONT_FACES.slice(1).map(({ family }) => family);
+const VARIATION_SELECTOR_RE = /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u;
+const FORMAT_CONTROL_RE = /^\p{Cf}$/u;
+const RTL_RE = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
+
+function graphemes(text) {
+  return Array.from(GRAPHEME_SEGMENTER.segment(String(text ?? '')), (part) => part.segment);
+}
+
+function firstGrapheme(text) {
+  return graphemes(text)[0] || '';
+}
+
+function familyFromFont(font) {
+  return /"Domain Sans"\s*$/.test(font) ? 'Domain Sans' : 'Domain Impact';
+}
+
+function hasGlyph(family, codePoint) {
+  const ranges = FONT_COVERAGE[family] || [];
+  let low = 0;
+  let high = ranges.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const [start, end] = ranges[mid];
+    if (codePoint < start) high = mid - 1;
+    else if (codePoint > end) low = mid + 1;
+    else return true;
+  }
+  return false;
+}
+
+function significantCodePoints(cluster) {
+  return Array.from(cluster)
+    .map((character) => ({ character, codePoint: character.codePointAt(0) }))
+    .filter(({ character }) => !VARIATION_SELECTOR_RE.test(character) && !FORMAT_CONTROL_RE.test(character))
+    .map(({ codePoint }) => codePoint);
+}
+
+function supportsCluster(family, cluster) {
+  return significantCodePoints(cluster).every((codePoint) => hasGlyph(family, codePoint));
+}
+
+function unsupportedLabel(cluster) {
+  const points = significantCodePoints(cluster).map((codePoint) => codePoint.toString(16).toUpperCase());
+  const shown = points.slice(0, 4).join('+');
+  return `[U+${shown}${points.length > 4 ? '+…' : ''}]`;
+}
 
 function splitFontRuns(text, primaryFamily) {
   const runs = [];
-  let previousFamily = primaryFamily;
-
-  for (const character of String(text ?? '')) {
-    const codePoint = character.codePointAt(0);
-    let family = primaryFamily;
-    if (!FONT_COVERAGE[primaryFamily].some(([start, end]) => codePoint >= start && codePoint <= end)) {
-      family = FALLBACK_FAMILIES.find((candidate) =>
-        FONT_COVERAGE[candidate].some(([start, end]) => codePoint >= start && codePoint <= end),
-      ) || primaryFamily;
-    }
-
-    // Combining marks belong with their preceding base character.
-    if (/\p{Mark}/u.test(character)) family = previousFamily;
-    if (runs.length && runs[runs.length - 1].family === family) {
-      runs[runs.length - 1].text += character;
-    } else {
-      runs.push({ family, text: character });
-    }
-    previousFamily = family;
+  for (const cluster of graphemes(text)) {
+    const family = [primaryFamily, ...FALLBACK_FAMILIES].find((candidate) => supportsCluster(candidate, cluster));
+    const resolved = family || primaryFamily;
+    const rendered = family ? cluster : unsupportedLabel(cluster);
+    const last = runs[runs.length - 1];
+    if (last && last.family === resolved && last.unsupported === !family) last.text += rendered;
+    else runs.push({ family: resolved, text: rendered, unsupported: !family });
   }
-
   return runs;
 }
 
 function fontWithFamily(font, family) {
-  return `${font.replace(/\s+"(?:Domain Impact|Domain Sans|Domain Armenian|Domain Symbols(?: 2)?|Domain Math)"(?=\s*$)/, '')} "${family}"`;
+  const base = font.replace(/\s+"(?:Domain Impact|Domain Sans|Domain Armenian|Domain Arabic|Domain Hebrew|Domain Symbols(?: 2)?|Domain Math)"(?=\s*$)/, '');
+  return `${base} "${family}"`;
+}
+
+function measureTextMetrics(ctx, text, font = ctx.font) {
+  const originalFont = ctx.font;
+  const primaryFamily = familyFromFont(font);
+  let width = 0;
+  let ascent = 0;
+  let descent = 0;
+  try {
+    for (const run of splitFontRuns(text, primaryFamily)) {
+      ctx.font = fontWithFamily(font, run.family);
+      const metrics = ctx.measureText(run.text);
+      width += metrics.width;
+      ascent = Math.max(ascent, metrics.actualBoundingBoxAscent || 0);
+      descent = Math.max(descent, metrics.actualBoundingBoxDescent || 0);
+    }
+  } finally {
+    ctx.font = originalFont;
+  }
+  return { width, ascent, descent };
 }
 
 function measureText(ctx, text, font = ctx.font) {
-  const originalFont = ctx.font;
-  const primaryFamily = /"Domain Sans"\s*$/.test(font) ? 'Domain Sans' : 'Domain Impact';
-  const width = splitFontRuns(text, primaryFamily).reduce((total, run) => {
-    ctx.font = fontWithFamily(font, run.family);
-    return total + ctx.measureText(run.text).width;
-  }, 0);
-  ctx.font = originalFont;
-  return width;
+  return measureTextMetrics(ctx, text, font).width;
 }
 
 function drawText(ctx, text, x, y, { font = ctx.font, fill = true, stroke = false } = {}) {
   const originalFont = ctx.font;
-  const primaryFamily = /"Domain Sans"\s*$/.test(font) ? 'Domain Sans' : 'Domain Impact';
+  const originalDirection = ctx.direction;
+  const primaryFamily = familyFromFont(font);
   const runs = splitFontRuns(text, primaryFamily);
   const widths = runs.map((run) => {
     ctx.font = fontWithFamily(font, run.family);
@@ -85,13 +133,28 @@ function drawText(ctx, text, x, y, { font = ctx.font, fill = true, stroke = fals
   if (align === 'center') cursor -= totalWidth / 2;
   else if (align === 'right' || align === 'end') cursor -= totalWidth;
 
-  runs.forEach((run, index) => {
-    ctx.font = fontWithFamily(font, run.family);
-    if (stroke) ctx.strokeText(run.text, cursor, y);
-    if (fill) ctx.fillText(run.text, cursor, y);
-    cursor += widths[index];
-  });
-  ctx.font = originalFont;
+  try {
+    for (let i = 0; i < runs.length; i += 1) {
+      const run = runs[i];
+      ctx.font = fontWithFamily(font, run.family);
+      if ('direction' in ctx) ctx.direction = RTL_RE.test(run.text) ? 'rtl' : 'ltr';
+      if (stroke) ctx.strokeText(run.text, cursor, y);
+      if (fill) ctx.fillText(run.text, cursor, y);
+      cursor += widths[i];
+    }
+  } finally {
+    ctx.font = originalFont;
+    if ('direction' in ctx) ctx.direction = originalDirection;
+  }
 }
 
-module.exports = { FONT_STACK, UI_FONT, drawText, measureText };
+module.exports = {
+  FONT_STACK,
+  UI_FONT,
+  drawText,
+  firstGrapheme,
+  graphemes,
+  measureText,
+  measureTextMetrics,
+  splitFontRuns,
+};

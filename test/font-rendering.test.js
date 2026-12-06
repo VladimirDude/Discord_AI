@@ -1,104 +1,284 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const test = require('node:test');
-const { createCanvas } = require('@napi-rs/canvas');
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const meme = require('../src/meme');
-const { FONT_STACK, UI_FONT, drawText } = require('../src/font-rendering');
+const { drawText, graphemes, splitFontRuns } = require('../src/font-rendering');
+const { calculateImageLayout, drawImageLayout, normalizeCanvasSize, MAX_CANVAS_PIXELS } = require('../src/rendering-utils');
 
-function renderGlyph(character, family) {
-  const canvas = createCanvas(112, 96);
+function renderGlyph(value, family = 'Domain Sans') {
+  const canvas = createCanvas(128, 104);
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.fillStyle = '#000';
   ctx.font = `72px "${family}"`;
-  drawText(ctx, character, 12, 78);
+  drawText(ctx, value, 12, 82);
   return Buffer.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
 }
 
-function assertGlyphIsNotMissing(character, family) {
-  const rendered = renderGlyph(character, family);
-  const missingGlyph = renderGlyph('\u{10ffff}', family);
-  assert.notDeepEqual(rendered, missingGlyph, `${family} rendered ${character} as the missing-glyph box`);
-  assert.ok(rendered.some((value, index) => index % 4 === 0 && value < 245), `${character} rendered no dark pixels`);
+function assertGlyphIsNotMissing(value, family) {
+  const rendered = renderGlyph(value, family);
+  const missing = renderGlyph('\u{10ffff}', family);
+  assert.notDeepEqual(rendered, missing, `${family} rendered ${value} as a missing-glyph box`);
+  assert.ok(rendered.some((channel, index) => index % 4 === 0 && channel < 245), `${value} rendered no dark pixels`);
 }
 
-function assertPng(buffer, command) {
-  assert.equal(buffer.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${command} did not return a PNG`);
-  assert.ok(buffer.length > 1000, `${command} returned an unexpectedly small PNG`);
+function pngDimensions(buffer) {
+  assert.equal(buffer.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', 'expected a PNG');
+  return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
 }
 
-test('bundled font rendering draws Latin, Armenian, Cyrillic and Unicode symbols instead of tofu', () => {
-  for (const [character, family] of [
+async function rasterize(buffer) {
+  const image = await loadImage(buffer);
+  const canvas = createCanvas(image.width, image.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  return { image, ctx };
+}
+
+function pixel(ctx, x, y) {
+  return Array.from(ctx.getImageData(Math.floor(x), Math.floor(y), 1, 1).data).slice(0, 3);
+}
+
+function countPixels(ctx, x, y, width, height, predicate) {
+  const data = ctx.getImageData(x, y, width, height).data;
+  let count = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (predicate(data[i], data[i + 1], data[i + 2], data[i + 3])) count += 1;
+  }
+  return count;
+}
+
+function solidPng(width, height, color) {
+  const canvas = createCanvas(width, height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, width, height);
+  return canvas.toBuffer('image/png');
+}
+
+async function withFetch(handler, callback) {
+  const original = global.fetch;
+  global.fetch = handler;
+  try {
+    return await callback();
+  } finally {
+    global.fetch = original;
+  }
+}
+
+function fakeResponse(buffer, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => String(buffer?.length || 0) },
+    arrayBuffer: async () => Uint8Array.from(buffer || []).buffer,
+  };
+}
+
+test('bundled fonts render Latin, Armenian, Cyrillic, Greek, math, combining and decorative glyphs', () => {
+  for (const [value, family] of [
     ['A', 'Domain Impact'],
     ['Ա', 'Domain Sans'],
     ['Б', 'Domain Sans'],
-    ['★', 'Domain Sans'],
-    ['→', 'Domain Sans'],
+    ['Ω', 'Domain Sans'],
+    ['שָׁלוֹם', 'Domain Sans'],
+    ['سلام', 'Domain Sans'],
+    ['𝙎', 'Domain Sans'],
     ['∑', 'Domain Sans'],
+    ['e\u0301', 'Domain Sans'],
+    ['©\uFE0F', 'Domain Sans'],
   ]) {
-    assertGlyphIsNotMissing(character, family);
+    assertGlyphIsNotMissing(value, family);
   }
+
+  assert.deepEqual(graphemes('e\u0301👩‍🔬✈️'), ['e\u0301', '👩‍🔬', '✈️']);
+  assert.equal(splitFontRuns('سلام', 'Domain Sans')[0].family, 'Domain Arabic');
+  assert.equal(splitFontRuns('שָׁלוֹם', 'Domain Sans')[0].family, 'Domain Hebrew');
+  const unsupported = splitFontRuns('🧪', 'Domain Sans');
+  assert.equal(unsupported.length, 1);
+  assert.equal(unsupported[0].unsupported, true);
+  assert.match(unsupported[0].text, /^\[U\+1F9EA\]$/);
 });
 
-test('every image generator renders multilingual content to a PNG', async () => {
+test('image layout preserves aspect ratio, centers cover crops and clips at frame boundaries', () => {
+  const frame = { x: 40, y: 20, width: 120, height: 80 };
+  const landscapeCover = calculateImageLayout(400, 100, frame, { mode: 'cover' });
+  assert.deepEqual(landscapeCover.clip, { x: 40, y: 20, width: 120, height: 80 });
+  assert.equal(landscapeCover.sw, 150);
+  assert.equal(landscapeCover.sx, 125);
+  assert.equal(landscapeCover.dw, 120);
+  assert.equal(landscapeCover.dh, 80);
+
+  const portraitContain = calculateImageLayout(100, 400, frame, { mode: 'contain' });
+  assert.equal(portraitContain.dw, 20);
+  assert.equal(portraitContain.dh, 80);
+  assert.equal(portraitContain.dx, 90);
+  assert.equal(portraitContain.dy, 20);
+  assert.equal(calculateImageLayout(1, 1, frame, { mode: 'cover' }).dw, 120);
+  assert.ok(calculateImageLayout(100_000, 1, frame, { mode: 'cover' }));
+  assert.equal(calculateImageLayout(0, 0, frame), null);
+
+  const canvas = createCanvas(220, 120);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const source = createCanvas(400, 20);
+  const sourceCtx = source.getContext('2d');
+  sourceCtx.fillStyle = '#ff00ff';
+  sourceCtx.fillRect(0, 0, source.width, source.height);
+  drawImageLayout(ctx, source, frame, { mode: 'cover' });
+  assert.deepEqual(pixel(ctx, 30, 60), [0, 0, 0]);
+  assert.deepEqual(pixel(ctx, 45, 60), [255, 0, 255]);
+  assert.deepEqual(pixel(ctx, 165, 60), [0, 0, 0]);
+
+  const bounded = normalizeCanvasSize(9000, 9000, 900, 600);
+  assert.ok(bounded.width <= 4096 && bounded.height <= 4096);
+  assert.ok(bounded.width * bounded.height <= MAX_CANVAS_PIXELS);
+});
+
+test('demotivational poster clips wide media to the frame and sizes captions below it', async () => {
+  const source = solidPng(1600, 80, '#21c5e4');
+  const url = 'https://assets.test/extreme-landscape.png';
+  const longTitle = `A TITLE WITH MIXED SCRIPTS Հայերեն Кириллица Ω e\u0301\n${'LONGWORD'.repeat(16)}`;
+  const poster = await withFetch(async (requestUrl) => {
+    assert.equal(String(requestUrl), url);
+    return fakeResponse(source);
+  }, () => meme.generateDemotivational({
+    imageUrl: url,
+    title: longTitle,
+    subtitle: 'A subtitle placed after the complete headline',
+  }));
+
+  const { width, height } = pngDimensions(poster);
+  assert.equal(width, 820);
+  assert.ok(height > 700, `poster did not expand to fit captions: ${height}`);
+  const { ctx } = await rasterize(poster);
+  assert.deepEqual(pixel(ctx, 15, 300), [0, 0, 0], 'cover crop escaped beyond its frame');
+  assert.ok(pixel(ctx, 27, 300).every((channel) => channel > 220), 'outer image border is missing');
+  assert.deepEqual(pixel(ctx, 410, 300), [33, 197, 228]);
+  assert.deepEqual(pixel(ctx, 800, 300), [0, 0, 0], 'image extended past the right border');
+  assert.deepEqual(pixel(ctx, 410, 590), [0, 0, 0], 'headline overlaps the image frame');
+  assert.ok(countPixels(ctx, 80, 600, 660, 165, (r, g, b) => r > 210 && g > 210 && b > 210) > 250);
+  assert.ok(countPixels(ctx, 80, 770, 660, Math.max(1, height - 790), (r, g, b) => r > 120 && g > 120 && b > 120) > 30);
+});
+
+test('poster media accepts tiny, portrait and square sources and rejects over-limit dimensions gracefully', async () => {
+  const images = new Map([
+    ['https://assets.test/tiny.png', solidPng(1, 1, '#d020a0')],
+    ['https://assets.test/portrait.png', solidPng(40, 160, '#20b0a0')],
+    ['https://assets.test/square.png', solidPng(96, 96, '#d08020')],
+    ['https://assets.test/oversized.png', solidPng(4600, 4600, '#ff0000')],
+  ]);
+  await withFetch(async (url) => fakeResponse(images.get(String(url))), async () => {
+    for (const [name, color] of [
+      ['tiny', [208, 32, 160]],
+      ['portrait', [32, 176, 160]],
+      ['square', [208, 128, 32]],
+    ]) {
+      const output = await meme.generateDemotivational({ imageUrl: `https://assets.test/${name}.png`, title: name });
+      const { ctx } = await rasterize(output);
+      assert.deepEqual(pixel(ctx, 410, 300), color, `${name} source was not drawn inside the poster frame`);
+    }
+
+    const oversized = await meme.generateDemotivational({ imageUrl: 'https://assets.test/oversized.png', title: 'Safe fallback' });
+    const { ctx } = await rasterize(oversized);
+    assert.notDeepEqual(pixel(ctx, 410, 300), [255, 0, 0], 'over-limit media should use the fallback background');
+  });
+});
+
+test('all image generators handle long text, newlines, unbroken words and extreme canvas requests', async () => {
+  const longName = `${'𝙎𝙩𝙖𝙧'.repeat(48)} Հայերեն Кириллица Ω`;
+  const longUrl = `https://example.test/${'unbroken-token-'.repeat(96)}`;
+  const longLine = `${'longcaption'.repeat(72)} e\u0301 Ω`;
   const outputs = [
     ['meme', await meme.generateMeme({
-      topText: 'WHEN ԲՈՒՆ Armenian Кириллица ★',
-      bottomText: 'LATIN symbols →',
+      topText: 'short title',
+      bottomText: `${longUrl}\n${longLine}`,
       width: 768,
       height: 512,
     })],
     ['quote', await meme.generateQuoteCard({
-      displayName: 'Անուն Кириллица',
-      quote: 'Latin Հայերեն Кириллица ★ ∑ →',
+      displayName: longName,
+      timestamp: '12:34 PM',
+      quote: `First line\nSecond line: ${longLine}`,
+      width: 960,
+      height: 420,
     })],
-    ['demotivational', await meme.generateDemotivational({
-      title: 'Հայերեն Кириллица ★',
-      subtitle: 'Latin text →',
-    })],
-    ['chat screenshot', await meme.generateChatScreenshot({
-      channelName: 'Հայերեն',
-      messages: [{ displayName: 'Кириллица', content: 'Latin Հայերեն ★ ∑' }],
+    ['chat /vs', await meme.generateChatScreenshot({
+      channelName: `${longName} vs ${longName}`,
+      messages: Array.from({ length: 4 }, (_, index) => ({
+        displayName: longName,
+        timestamp: `12:3${index} PM`,
+        content: `${index ? longUrl : 'short'}\n${longLine}`,
+      })),
     })],
     ['comic', await meme.generateComic({
-      left: { title: 'Հայերեն', text: 'Latin Кириллица ★' },
-      right: { title: 'Кириллица', text: 'Հայերեն →' },
+      left: { displayName: longName, text: `${longUrl}\n${longLine}` },
+      right: { displayName: longName, text: longLine },
     })],
     ['wrapped', await meme.generateWrapped({
-      guildName: 'Հայերեն Кириллица',
-      totalMessages: 125,
-      leaderboard: [{ displayName: 'Հայերեն Кириллица', count: 20 }],
+      guildName: longName,
+      totalMessages: Number.MAX_SAFE_INTEGER,
+      topEmojis: ['★', 'Ω', 'Հայերեն'],
+      leaderboard: Array.from({ length: 9 }, (_, index) => ({
+        displayName: longName,
+        count: index * 1_000_000,
+      })),
     })],
+    ['bounded meme canvas', await meme.generateMeme({ width: 9000, height: 9000 })],
   ];
 
-  for (const [command, buffer] of outputs) assertPng(buffer, command);
+  for (const [name, buffer] of outputs) {
+    const dimensions = pngDimensions(buffer);
+    assert.ok(buffer.length > 1000, `${name} returned an unexpectedly small image`);
+    assert.ok(dimensions.width <= 4096 && dimensions.height <= 4096, `${name} exceeded the canvas side limit`);
+    assert.ok(dimensions.width * dimensions.height <= MAX_CANVAS_PIXELS, `${name} exceeded the pixel budget`);
+  }
+
+  const vs = await rasterize(outputs[2][1]);
+  const timestampInk = countPixels(vs.ctx, vs.image.width - 180, 78, 140, 28, (r, g, b) => r > 110 || g > 110 || b > 110);
+  assert.ok(timestampInk > 8, 'long display name obscured the right-aligned timestamp');
 });
 
-test('custom Discord emoji still uses the existing image renderer', async () => {
-  const originalFetch = global.fetch;
-  let requestedUrl = '';
-  const emoji = createCanvas(16, 16);
-  const emojiCtx = emoji.getContext('2d');
-  emojiCtx.fillStyle = '#ff00ff';
-  emojiCtx.fillRect(0, 0, 16, 16);
-  const emojiPng = emoji.toBuffer('image/png');
+test('normal and custom emoji keep grapheme sequences intact and use image renderers', async () => {
+  const custom = '<:domain_test_emoji:987654321012345678>';
+  const sequences = ['👩‍🔬', '🇺🇸', '1️⃣', '👍🏽', '❤️', custom];
+  const requested = [];
+  const source = solidPng(24, 12, '#ff40c0');
+  const output = await withFetch(async (url) => {
+    requested.push(String(url));
+    return fakeResponse(source);
+  }, () => meme.generateQuoteCard({ quote: sequences.join(' ') }));
+  pngDimensions(output);
+  assert.ok(requested.includes('https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f469-200d-1f52c.png'));
+  assert.ok(requested.includes('https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f1fa-1f1f8.png'));
+  assert.ok(requested.includes('https://cdn.discordapp.com/emojis/987654321012345678.png'));
+  assert.ok(requested.length <= sequences.length, 'repeated emoji generated duplicate requests');
+});
 
-  global.fetch = async (url) => {
-    requestedUrl = String(url);
-    return {
-      ok: true,
-      status: 200,
-      arrayBuffer: async () => Uint8Array.from(emojiPng).buffer,
-    };
-  };
+test('invalid or unavailable source media falls back without aborting image generation', async () => {
+  await withFetch(async () => fakeResponse(Buffer.from('not an image')), async () => {
+    const poster = await meme.generateDemotivational({ imageUrl: 'https://assets.test/bad.png', title: 'Fallback', subtitle: 'Still renders' });
+    const memeImage = await meme.generateMeme({ imageUrl: 'https://assets.test/bad.png', topText: 'Fallback' });
+    assert.ok(pngDimensions(poster).height > 500);
+    pngDimensions(memeImage);
+  });
 
-  try {
-    const output = await meme.generateQuoteCard({ quote: 'custom <:party:123456789>' });
-    assertPng(output, 'custom emoji quote');
-    assert.equal(requestedUrl, 'https://cdn.discordapp.com/emojis/123456789.png');
-  } finally {
-    global.fetch = originalFetch;
-  }
+  await withFetch(async () => { throw new Error('offline'); }, async () => {
+    const poster = await meme.generateDemotivational({ imageUrl: 'https://assets.test/offline.png' });
+    assert.ok(pngDimensions(poster).height > 500);
+  });
+});
+
+test('registered-font rendering works on headless Linux without Fontconfig', { skip: process.platform !== 'linux' }, () => {
+  const code = "require('./src/meme').generateQuoteCard({displayName:'\\u0531\\u0576\\u0578\\u0582\\u0576 \\u041a\\u0438\\u0440\\u0438\\u043b\\u043b\\u0438\\u0446\\u0430',quote:'e\\u0301 Ω 𝙎 ★'}).then(b=>{if(b.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')process.exit(1)}).catch(()=>process.exit(1))";
+  const env = { ...process.env, FONTCONFIG_FILE: '/dev/null' };
+  delete env.DISPLAY;
+  delete env.WAYLAND_DISPLAY;
+  const result = spawnSync(process.execPath, ['-e', code], { cwd: process.cwd(), env, timeout: 20_000 });
+  assert.equal(result.status, 0, result.stderr.toString() || result.error?.message);
 });

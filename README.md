@@ -37,7 +37,7 @@ No api key required, server has its own brain, stored locally using sqlite
 | **creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
 | **media library** | Remembers image and GIF links for future meme material. |
 | **automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
-| **unicode rendering** | Bundled Latin, Armenian, Cyrillic and symbol fonts, with emoji image rendering. |
+| **unicode rendering** | Bundled multilingual fonts and emoji image rendering for consistent text across platforms. |
 | **two command interfaces** | Slash commands and `d.` prefix commands. |
 | **channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
 | **persistent storage** | SQLite-backed messages, media, emojis and settings. |
@@ -48,6 +48,7 @@ No api key required, server has its own brain, stored locally using sqlite
 
 - node.js **22 or newer** and npm
 - no system font package or graphical session is required; Domain registers its bundled fonts before rendering
+- bundled fonts are in `assets/fonts`; Noto and Anton are redistributable under the SIL Open Font License 1.1, with notices in `assets/fonts/OFL.txt`
 - a discord application with a bot token 
 
 ### 02 — installation

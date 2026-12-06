@@ -1,7 +1,22 @@
 'use strict';
 
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
-const { FONT_STACK, UI_FONT, drawText, measureText } = require('./font-rendering');
+const {
+  FONT_STACK,
+  UI_FONT,
+  drawText,
+  firstGrapheme,
+  graphemes,
+  measureText,
+  measureTextMetrics,
+} = require('./font-rendering');
+const {
+  MAX_CANVAS_SIDE,
+  MAX_MEDIA_BYTES,
+  MAX_MEDIA_PIXELS,
+  drawImageLayout,
+  normalizeCanvasSize,
+} = require('./rendering-utils');
 
 const EMOJI_MODIFIER_PATTERN = '(?:\\uFE0F|\\p{Emoji_Modifier})*';
 const EMOJI_BASE_PATTERN = `\\p{Extended_Pictographic}${EMOJI_MODIFIER_PATTERN}`;
@@ -15,6 +30,9 @@ const RICH_TOKEN_RE = new RegExp(
 const KEYCAP_RE = /^[0-9#*]\uFE0F?\u20E3$/;
 
 const emojiImageCache = new Map();
+const MAX_TEXT_GRAPHEMES = 4096;
+const MAX_EMOJI_IMAGES_PER_BLOCK = 12;
+const MAX_CHAT_ROWS = 24;
 
 async function fetchImage(url) {
   const res = await fetch(url, {
@@ -22,19 +40,50 @@ async function fetchImage(url) {
     signal: AbortSignal.timeout(15000),
   });
   if (!res.ok) throw new Error(`Failed to fetch image (${res.status})`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  return loadImage(buf);
+  const contentLength = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_MEDIA_BYTES) {
+    throw new Error('Image exceeds the download size limit');
+  }
+
+  let buf;
+  if (res.body?.getReader) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_MEDIA_BYTES) {
+        await reader.cancel();
+        throw new Error('Image exceeds the download size limit');
+      }
+      chunks.push(Buffer.from(value));
+    }
+    buf = Buffer.concat(chunks, total);
+  } else {
+    buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_MEDIA_BYTES) throw new Error('Image exceeds the download size limit');
+  }
+
+  const image = await loadImage(buf);
+  if (!image.width || !image.height || image.width * image.height > MAX_MEDIA_PIXELS) {
+    throw new Error('Image dimensions exceed the rendering limit');
+  }
+  return image;
 }
 
-function drawCoverAt(ctx, img, x, y, width, height) {
-  const scale = Math.max(width / img.width, height / img.height);
-  const w = img.width * scale;
-  const h = img.height * scale;
-  ctx.drawImage(img, x + (width - w) / 2, y + (height - h) / 2, w, h);
+function drawCoverAt(ctx, img, x, y, width, height, options = {}) {
+  return drawImageLayout(ctx, img, { x, y, width, height }, { ...options, mode: 'cover' });
 }
 
 function drawCover(ctx, img, width, height) {
-  drawCoverAt(ctx, img, 0, 0, width, height);
+  return drawCoverAt(ctx, img, 0, 0, width, height);
+}
+
+function createBoundedCanvas(width, height, defaultWidth, defaultHeight, minWidth, minHeight) {
+  const size = normalizeCanvasSize(width, height, defaultWidth, defaultHeight, minWidth, minHeight);
+  return { canvas: createCanvas(size.width, size.height), ...size };
 }
 
 function roundRectPath(ctx, x, y, w, h, r) {
@@ -83,7 +132,7 @@ function drawAvatar(ctx, img, x, y, size, name, ringColor = '#5865f2') {
     ctx.font = `bold ${Math.round(size * 0.42)}px ${UI_FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const initial = (String(name || '?').trim()[0] || '?').toUpperCase();
+    const initial = (firstGrapheme(String(name || '?').trim()) || '?').toUpperCase();
     drawText(ctx, initial, x + size / 2, y + size / 2 + 2);
   }
   ctx.restore();
@@ -143,15 +192,15 @@ async function loadEmojiImage(token) {
 async function loadEmojiImages(text) {
   const tokens = new Set();
   const source = String(text == null ? '' : text);
-  RICH_TOKEN_RE.lastIndex = 0;
+  const tokenPattern = new RegExp(RICH_TOKEN_RE.source, 'gu');
   let match;
-  while ((match = RICH_TOKEN_RE.exec(source)) !== null) {
+  while ((match = tokenPattern.exec(source)) !== null) {
     if (isEmojiToken(match[0])) tokens.add(match[0]);
   }
 
   const images = new Map();
   await Promise.all(
-    [...tokens].map(async (token) => {
+    [...tokens].slice(0, MAX_EMOJI_IMAGES_PER_BLOCK).map(async (token) => {
       const img = await loadEmojiImage(token);
       if (img) images.set(token, img);
     }),
@@ -159,57 +208,80 @@ async function loadEmojiImages(text) {
   return images;
 }
 
-function splitAtoms(text, uppercaseText) {
-  const source = String(text == null ? '' : text);
+const TEXT_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function limitedText(value, limit = MAX_TEXT_GRAPHEMES) {
+  let text;
+  try {
+    text = String(value ?? '');
+  } catch {
+    text = '[invalid text]';
+  }
+  const parts = graphemes(text);
+  return parts.length > limit ? `${parts.slice(0, limit - 1).join('')}…` : text;
+}
+
+function splitAtoms(text, uppercaseText = false) {
+  const source = limitedText(text);
+  const segments = Array.from(TEXT_SEGMENTER.segment(source));
+  const tokenPattern = new RegExp(RICH_TOKEN_RE.source, 'gu');
+  const emojiMatches = Array.from(source.matchAll(tokenPattern), (match) => ({
+    index: match.index,
+    end: match.index + match[0].length,
+    value: match[0],
+  }));
   const atoms = [];
-  let index = 0;
   let pendingSpace = false;
-
-  while (index < source.length) {
-    const whitespace = /^\s+/.exec(source.slice(index));
-    if (whitespace) {
-      pendingSpace = true;
-      index += whitespace[0].length;
-      continue;
-    }
-
-    RICH_TOKEN_RE.lastIndex = index;
-    const emojiMatch = RICH_TOKEN_RE.exec(source);
-    if (emojiMatch && emojiMatch.index === index) {
-      const token = emojiMatch[0];
-      atoms.push({ type: 'emoji', value: token, spaceBefore: pendingSpace });
-      pendingSpace = false;
-      index += token.length;
-      continue;
-    }
-
-    let end = index;
-    while (end < source.length) {
-      if (/\s/.test(source[end])) break;
-      RICH_TOKEN_RE.lastIndex = end;
-      const nextEmoji = RICH_TOKEN_RE.exec(source);
-      if (nextEmoji && nextEmoji.index === end) break;
-      end += 1;
-    }
-    if (end === index) end += 1;
-
-    let value = source.slice(index, end);
-    if (uppercaseText) value = value.toUpperCase();
+  let word = '';
+  let emojiIndex = 0;
+  const flushWord = () => {
+    if (!word) return;
+    const value = uppercaseText ? word.toUpperCase() : word;
     atoms.push({ type: 'text', value, spaceBefore: pendingSpace });
     pendingSpace = false;
-    index = end;
-  }
+    word = '';
+  };
 
+  for (let index = 0; index < segments.length; index += 1) {
+    const part = segments[index];
+    while (emojiIndex < emojiMatches.length && emojiMatches[emojiIndex].index < part.index) emojiIndex += 1;
+    const emoji = emojiMatches[emojiIndex];
+    if (emoji && emoji.index === part.index) {
+      flushWord();
+      atoms.push({ type: 'emoji', value: emoji.value, spaceBefore: pendingSpace });
+      pendingSpace = false;
+      emojiIndex += 1;
+      while (index + 1 < segments.length && segments[index + 1].index < emoji.end) index += 1;
+      continue;
+    }
+
+    if (/[\r\n]/u.test(part.segment)) {
+      flushWord();
+      atoms.push({ type: 'break' });
+      pendingSpace = false;
+    } else if (/^\s+$/u.test(part.segment)) {
+      flushWord();
+      pendingSpace = true;
+    } else {
+      word += part.segment;
+    }
+  }
+  flushWord();
   return atoms;
 }
 
-function measureAtoms(ctx, atoms, fontSize) {
-  const emojiSize = Math.max(12, Math.round(fontSize * 1.05));
+function measureAtoms(ctx, atoms, fontSize, maxWidth, emojiImages) {
+  const emojiSize = Math.max(8, Math.min(maxWidth, Math.round(fontSize * 1.05)));
   for (const atom of atoms) {
-    if (atom.type === 'emoji') {
+    if (atom.type === 'break') continue;
+    if (atom.type === 'emoji' && emojiImages.has(atom.value)) {
       atom.width = emojiSize + Math.round(fontSize * 0.08);
       atom.height = emojiSize;
+    } else if (atom.type === 'emoji') {
+      atom.width = measureText(ctx, atom.value);
+      atom.height = fontSize;
     } else {
+      atom.clusters = graphemes(atom.value);
       atom.width = measureText(ctx, atom.value);
       atom.height = fontSize;
     }
@@ -217,127 +289,94 @@ function measureAtoms(ctx, atoms, fontSize) {
   return atoms;
 }
 
-function layoutAtoms(ctx, atoms, maxWidth) {
+function layoutAtoms(ctx, atoms, maxWidth, emojiImages) {
   const spaceWidth = measureText(ctx, ' ');
   const lines = [];
   let current = { atoms: [], width: 0 };
+  let endedWithBreak = false;
+  const finishLine = () => {
+    lines.push(current);
+    current = { atoms: [], width: 0 };
+  };
+  const append = (atom, gap = 0) => {
+    current.atoms.push({ atom, gap });
+    current.width += gap + atom.width;
+  };
 
   for (const atom of atoms) {
-    const gap = current.atoms.length > 0 && atom.spaceBefore ? spaceWidth : 0;
-    if (current.atoms.length > 0 && current.width + gap + atom.width > maxWidth) {
-      lines.push(current);
-      current = { atoms: [], width: 0 };
+    if (atom.type === 'break') {
+      finishLine();
+      endedWithBreak = true;
+      continue;
     }
-    const actualGap = current.atoms.length > 0 && atom.spaceBefore ? spaceWidth : 0;
-    current.atoms.push({ atom, gap: actualGap });
-    current.width += actualGap + atom.width;
-  }
+    endedWithBreak = false;
+    const gap = current.atoms.length > 0 && atom.spaceBefore ? spaceWidth : 0;
+    if (current.atoms.length > 0 && current.width + gap + atom.width > maxWidth) finishLine();
+    const nextGap = current.atoms.length > 0 && atom.spaceBefore ? spaceWidth : 0;
 
-  if (current.atoms.length > 0 || lines.length === 0) lines.push(current);
+    if (atom.type === 'text' && atom.width > maxWidth) {
+      for (const cluster of atom.clusters || graphemes(atom.value)) {
+        const piece = { type: 'text', value: cluster, width: measureText(ctx, cluster), height: atom.height };
+        const pieceGap = current.atoms.length > 0 ? 0 : nextGap;
+        if (current.atoms.length > 0 && current.width + piece.width > maxWidth) finishLine();
+        append(piece, current.atoms.length > 0 ? 0 : pieceGap);
+      }
+    } else {
+      append(atom, nextGap);
+    }
+  }
+  if (current.atoms.length > 0 || lines.length === 0 || endedWithBreak) finishLine();
   return lines;
 }
 
-function drawRichLines(ctx, lines, options) {
-  const {
-    x,
-    y,
-    lineHeight,
-    maxWidth,
-    align = 'left',
-    color = '#ffffff',
-    stroke = true,
-    strokeScale = 0.14,
-    fontSize,
-    font,
-    emojiImages,
-  } = options;
-
-  ctx.save();
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.miterLimit = 2;
-  ctx.font = font;
-  const strokeWidth = Math.max(3, Math.round(fontSize * strokeScale));
-
-  lines.forEach((line, lineIndex) => {
-    let cursor;
-    if (align === 'center') cursor = x + (maxWidth - line.width) / 2;
-    else if (align === 'right') cursor = x + maxWidth - line.width;
-    else cursor = x;
-
-    const centerY = y + lineIndex * lineHeight + lineHeight / 2;
-
-    for (const { atom, gap } of line.atoms) {
-      cursor += gap;
-      if (atom.type === 'emoji') {
-        const img = emojiImages ? emojiImages.get(atom.value) : null;
-        if (img) {
-          const size = atom.height;
-          ctx.drawImage(img, cursor, centerY - size / 2, size, size);
-        } else {
-          if (stroke) {
-            ctx.lineWidth = strokeWidth;
-            ctx.strokeStyle = '#000000';
-            drawText(ctx, atom.value, cursor, centerY, { fill: false, stroke: true });
-          }
-          ctx.fillStyle = color;
-          drawText(ctx, atom.value, cursor, centerY);
-        }
-        cursor += atom.width;
-      } else {
-        if (stroke) {
-          ctx.lineWidth = strokeWidth;
-          ctx.strokeStyle = '#000000';
-          drawText(ctx, atom.value, cursor, centerY, { fill: false, stroke: true });
-        }
-        ctx.fillStyle = color;
-        drawText(ctx, atom.value, cursor, centerY);
-        cursor += atom.width;
-      }
-    }
-  });
-
-  ctx.restore();
+function lineHeightFor(ctx, font, size, factor, stroke, strokeScale) {
+  const metrics = measureTextMetrics(ctx, 'Ágj', font);
+  const strokePad = stroke ? Math.max(3, size * strokeScale) : 0;
+  return Math.ceil(Math.max(size * factor, metrics.ascent + metrics.descent + strokePad + 2));
 }
 
-async function drawRichTextBlock(ctx, text, options) {
-  const {
-    x,
-    y,
-    maxWidth,
-    maxHeight,
-    initialSize = 96,
-    minSize = 16,
-    step = 2,
-    fontFamily = FONT_STACK,
-    weight = 'bold',
-    italic = false,
-    lineHeightFactor = 1.16,
-    color = '#ffffff',
-    align = 'center',
-    verticalAlign = 'center',
-    uppercaseText = false,
-    stroke = true,
-    strokeScale = 0.14,
-    maxLines = null,
-  } = options;
+function addEllipsis(ctx, line, font, maxWidth, size) {
+  const ellipsisWidth = measureText(ctx, '…', font);
+  while (line.atoms.length && line.width + ellipsisWidth > maxWidth) {
+    const removed = line.atoms.pop();
+    line.width -= removed.gap + removed.atom.width;
+  }
+  line.atoms.push({ atom: { type: 'text', value: '…', width: ellipsisWidth, height: size }, gap: 0 });
+  line.width += ellipsisWidth;
+}
 
-  const source = String(text == null ? '' : text);
-  if (!source.trim()) return { lines: 0, size: 0, height: 0 };
+async function prepareTextBlock(ctx, text, options = {}) {
+  const x = Number(options.x) || 0;
+  const y = Number(options.y) || 0;
+  const maxWidth = Math.max(1, Math.min(MAX_CANVAS_SIDE, Number(options.maxWidth) || 1));
+  const maxHeight = Math.max(1, Math.min(MAX_CANVAS_SIDE, Number(options.maxHeight) || MAX_CANVAS_SIDE));
+  const initialSize = Math.max(8, Math.min(256, Number(options.initialSize) || 24));
+  const minSize = Math.max(8, Math.min(initialSize, Number(options.minSize) || 12));
+  const step = Math.max(1, Math.round(Number(options.step) || 1));
+  const fontFamily = options.fontFamily || FONT_STACK;
+  const weight = options.weight || 'bold';
+  const italic = Boolean(options.italic);
+  const lineHeightFactor = Math.max(1, Number(options.lineHeightFactor) || 1.16);
+  const stroke = options.stroke !== false;
+  const strokeScale = Math.max(0, Math.min(0.5, Number(options.strokeScale) || 0.14));
+  const source = limitedText(text);
+  if (!source.trim()) return { x, y, maxWidth, maxHeight, lines: [], size: 0, height: 0, font: '', emojiImages: new Map(), ...options };
 
   const emojiImages = await loadEmojiImages(source);
+  const atomsSource = splitAtoms(source, Boolean(options.uppercaseText));
   const fontFor = (size) => `${italic ? 'italic ' : ''}${weight} ${size}px ${fontFamily}`;
-
   let chosen = null;
+
   for (let size = initialSize; size >= minSize; size -= step) {
     const font = fontFor(size);
     ctx.font = font;
-    const atoms = measureAtoms(ctx, splitAtoms(source, uppercaseText), size);
-    const lines = layoutAtoms(ctx, atoms, maxWidth);
-    const lineHeight = Math.round(size * lineHeightFactor);
-    if (lines.length * lineHeight <= maxHeight && (!maxLines || lines.length <= maxLines)) {
-      chosen = { size, font, lines, lineHeight };
+    const atoms = measureAtoms(ctx, atomsSource.map((atom) => ({ ...atom })), size, maxWidth, emojiImages);
+    const lines = layoutAtoms(ctx, atoms, maxWidth, emojiImages);
+    const lineHeight = lineHeightFor(ctx, font, size, lineHeightFactor, stroke, strokeScale);
+    const height = lines.length * lineHeight;
+    const lineLimit = options.maxLines ? Math.max(1, Math.floor(options.maxLines)) : Infinity;
+    if (options.overflow === 'expand' || (height <= maxHeight && lines.length <= lineLimit)) {
+      chosen = { size, font, lines, lineHeight, height };
       break;
     }
   }
@@ -346,57 +385,84 @@ async function drawRichTextBlock(ctx, text, options) {
     const size = minSize;
     const font = fontFor(size);
     ctx.font = font;
-    const atoms = measureAtoms(ctx, splitAtoms(source, uppercaseText), size);
-    const lines = layoutAtoms(ctx, atoms, maxWidth);
-    const lineHeight = Math.round(size * lineHeightFactor);
-    chosen = { size, font, lines, lineHeight };
+    const atoms = measureAtoms(ctx, atomsSource.map((atom) => ({ ...atom })), size, maxWidth, emojiImages);
+    const lines = layoutAtoms(ctx, atoms, maxWidth, emojiImages);
+    const lineHeight = lineHeightFor(ctx, font, size, lineHeightFactor, stroke, strokeScale);
+    chosen = { size, font, lines, lineHeight, height: lines.length * lineHeight };
   }
 
-  let { size, font, lines, lineHeight } = chosen;
-
-  const limit = maxLines || Math.max(1, Math.floor(maxHeight / lineHeight));
-  if (lines.length > limit) {
-    lines = lines.slice(0, limit);
+  let { size, font, lines, lineHeight, height } = chosen;
+  const lineLimit = options.maxLines
+    ? Math.max(1, Math.floor(options.maxLines))
+    : options.overflow === 'expand'
+      ? Infinity
+      : Math.max(1, Math.floor(maxHeight / lineHeight));
+  if (lines.length > lineLimit) {
+    lines = lines.slice(0, lineLimit);
     const lastLine = lines[lines.length - 1];
     ctx.font = font;
-    const ellipsisWidth = measureText(ctx, '\u2026');
-    while (lastLine.atoms.length > 0 && lastLine.width + ellipsisWidth > maxWidth) {
-      const removed = lastLine.atoms.pop();
-      lastLine.width -= removed.gap + removed.atom.width;
-    }
-    lastLine.atoms.push({
-      atom: {
-        type: 'text',
-        value: '\u2026',
-        width: ellipsisWidth,
-        height: size,
-        spaceBefore: false,
-      },
-      gap: 0,
-    });
-    lastLine.width += ellipsisWidth;
+    addEllipsis(ctx, lastLine, font, maxWidth, size);
+    height = lines.length * lineHeight;
   }
 
-  const blockHeight = lines.length * lineHeight;
-  let startY = y;
-  if (verticalAlign === 'bottom') startY = y + maxHeight - blockHeight;
-  else if (verticalAlign === 'center') startY = y + Math.max(0, (maxHeight - blockHeight) / 2);
-
-  drawRichLines(ctx, lines, {
-    x,
-    y: startY,
-    lineHeight,
-    maxWidth,
-    align,
-    color,
+  return {
+    x, y, maxWidth, maxHeight, lines, size, font, lineHeight, height,
+    emojiImages,
+    align: options.align || 'center',
+    verticalAlign: options.verticalAlign || 'center',
+    color: options.color || '#ffffff',
     stroke,
     strokeScale,
-    fontSize: size,
-    font,
-    emojiImages,
-  });
+  };
+}
 
-  return { lines: lines.length, size, height: blockHeight };
+function drawPreparedTextBlock(ctx, plan) {
+  if (!plan.lines?.length) return { lines: 0, size: 0, height: 0 };
+  let startY = plan.y;
+  if (plan.verticalAlign === 'bottom') startY += Math.max(0, plan.maxHeight - plan.height);
+  else if (plan.verticalAlign === 'center') startY += Math.max(0, (plan.maxHeight - plan.height) / 2);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(plan.x, plan.y, plan.maxWidth, Math.min(plan.maxHeight, MAX_CANVAS_SIDE));
+  ctx.clip();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.miterLimit = 2;
+  ctx.font = plan.font;
+  const strokeWidth = Math.max(3, Math.round(plan.size * plan.strokeScale));
+
+  plan.lines.forEach((line, lineIndex) => {
+    let cursor = plan.x;
+    if (plan.align === 'center') cursor += (plan.maxWidth - line.width) / 2;
+    else if (plan.align === 'right') cursor += plan.maxWidth - line.width;
+    const centerY = startY + lineIndex * plan.lineHeight + plan.lineHeight / 2;
+
+    for (const { atom, gap } of line.atoms) {
+      cursor += gap;
+      if (atom.type === 'emoji' && plan.emojiImages.has(atom.value)) {
+        const img = plan.emojiImages.get(atom.value);
+        drawImageLayout(ctx, img, { x: cursor, y: centerY - atom.height / 2, width: atom.width, height: atom.height }, { mode: 'contain' });
+      } else {
+        if (plan.stroke) {
+          ctx.lineWidth = strokeWidth;
+          ctx.strokeStyle = '#000000';
+          drawText(ctx, atom.value, cursor, centerY, { fill: false, stroke: true });
+        }
+        ctx.fillStyle = plan.color;
+        drawText(ctx, atom.value, cursor, centerY);
+      }
+      cursor += atom.width;
+    }
+  });
+  ctx.restore();
+  return { lines: plan.lines.length, size: plan.size, height: plan.height, width: plan.maxWidth };
+}
+
+async function drawRichTextBlock(ctx, text, options) {
+  const plan = await prepareTextBlock(ctx, text, options);
+  return drawPreparedTextBlock(ctx, plan);
 }
 
 async function drawImpact(ctx, text, width, height, position) {
@@ -432,7 +498,10 @@ async function generateMeme({
   width = 768,
   height = 768,
 } = {}) {
-  const canvas = createCanvas(width, height);
+  const bounded = createBoundedCanvas(width, height, 768, 768);
+  const { canvas } = bounded;
+  width = bounded.width;
+  height = bounded.height;
   const ctx = canvas.getContext('2d');
 
   ctx.fillStyle = '#111111';
@@ -471,7 +540,10 @@ async function generateQuoteCard({
   width = 960,
   height = 420,
 } = {}) {
-  const canvas = createCanvas(width, height);
+  const bounded = createBoundedCanvas(width, height, 960, 420, 480, 320);
+  const { canvas } = bounded;
+  width = bounded.width;
+  height = bounded.height;
   const ctx = canvas.getContext('2d');
 
   const background = ctx.createLinearGradient(0, 0, width, height);
@@ -514,28 +586,28 @@ async function generateQuoteCard({
 
   await drawRichTextBlock(ctx, displayName || 'Unknown', {
     x: textX,
-    y: avatarY + 8,
+    y: 62,
     maxWidth: textWidth,
-    maxHeight: 52,
-    initialSize: 36,
-    minSize: 16,
-    step: 2,
+    maxHeight: 54,
+    initialSize: 30,
+    minSize: 14,
+    step: 1,
     fontFamily: UI_FONT,
     weight: 'bold',
     lineHeightFactor: 1.12,
     color: '#ffffff',
     align: 'left',
     verticalAlign: 'top',
-    stroke: true,
-    strokeScale: 0.12,
+    stroke: false,
+    maxLines: 2,
   });
 
   await drawRichTextBlock(ctx, timestamp || '', {
     x: textX,
-    y: avatarY + 46,
+    y: 122,
     maxWidth: textWidth,
-    maxHeight: 40,
-    initialSize: 21,
+    maxHeight: 24,
+    initialSize: 16,
     minSize: 12,
     step: 1,
     fontFamily: UI_FONT,
@@ -544,22 +616,22 @@ async function generateQuoteCard({
     color: '#949ba4',
     align: 'left',
     verticalAlign: 'top',
-    stroke: true,
-    strokeScale: 0.12,
+    stroke: false,
+    maxLines: 1,
   });
 
   ctx.save();
   ctx.strokeStyle = 'rgba(255,255,255,0.08)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(72, 190);
-  ctx.lineTo(width - 72, 190);
+  ctx.moveTo(72, 174);
+  ctx.lineTo(width - 72, 174);
   ctx.stroke();
   ctx.restore();
 
   const quoteText = `\u201C${String(quote || '').trim()}\u201D`;
-  const quoteTop = 214;
-  const quoteMaxHeight = height - quoteTop - 60;
+  const quoteTop = 196;
+  const quoteMaxHeight = height - quoteTop - 42;
   const quoteMaxWidth = width - 144;
 
   await drawRichTextBlock(ctx, quoteText, {
@@ -584,52 +656,73 @@ async function generateQuoteCard({
   return canvas.toBuffer('image/png');
 }
 
-async function drawPosterLine(ctx, text, width, top, maxHeight, options) {
-  const value = String(text || '').trim();
-  if (!value) return;
-
-  const { size, minSize, weight, family, color, italic = false } = options;
-  const maxWidth = width * 0.86;
-
-  await drawRichTextBlock(ctx, value, {
-    x: (width - maxWidth) / 2,
-    y: top,
-    maxWidth,
-    maxHeight,
-    initialSize: size,
-    minSize,
-    step: 2,
-    fontFamily: family,
-    weight,
-    italic,
-    lineHeightFactor: 1.16,
-    color,
-    align: 'center',
-    verticalAlign: 'center',
-    stroke: true,
-    strokeScale: 0.14,
-  });
-}
-
 async function generateDemotivational({
   imageUrl,
   title = '',
   subtitle = '',
   width = 820,
-  height = 1020,
+  height,
 } = {}) {
-  const canvas = createCanvas(width, height);
+  width = normalizeCanvasSize(width, 300, 820, 300, 480, 300).width;
+
+  const margin = 30;
+  const frameW = width - margin * 2;
+  const frameH = Math.round(frameW * 0.72);
+  const textX = margin + frameW * 0.07;
+  const textWidth = frameW * 0.86;
+  const titleY = margin + frameH + 30;
+  const measureCtx = createCanvas(16, 16).getContext('2d');
+  const titlePlan = await prepareTextBlock(measureCtx, title, {
+    x: textX,
+    y: titleY,
+    maxWidth: textWidth,
+    maxHeight: MAX_CANVAS_SIDE,
+    initialSize: 62,
+    minSize: 62,
+    fontFamily: FONT_STACK,
+    weight: 'bold',
+    lineHeightFactor: 1.14,
+    color: '#ffffff',
+    align: 'center',
+    verticalAlign: 'top',
+    stroke: true,
+    strokeScale: 0.12,
+    maxLines: 14,
+    overflow: 'expand',
+  });
+  const titleGap = titlePlan.lines.length ? 16 : 0;
+  const subtitleY = titleY + titlePlan.height + titleGap;
+  const subtitlePlan = await prepareTextBlock(measureCtx, subtitle, {
+    x: textX,
+    y: subtitleY,
+    maxWidth: textWidth,
+    maxHeight: MAX_CANVAS_SIDE,
+    initialSize: 34,
+    minSize: 34,
+    fontFamily: UI_FONT,
+    weight: 'italic',
+    lineHeightFactor: 1.2,
+    color: '#e3e5e8',
+    align: 'center',
+    verticalAlign: 'top',
+    stroke: false,
+    maxLines: 10,
+    overflow: 'expand',
+  });
+  const bottomMargin = 34;
+  const contentHeight = subtitleY + subtitlePlan.height + bottomMargin;
+  const requestedHeight = Number.isFinite(Number(height)) ? Math.max(0, Number(height)) : 0;
+  const finalSize = normalizeCanvasSize(width, Math.max(contentHeight, requestedHeight), width, contentHeight, 480, 300);
+  height = finalSize.height;
+  const canvas = createCanvas(finalSize.width, finalSize.height);
+  width = finalSize.width;
   const ctx = canvas.getContext('2d');
 
   ctx.fillStyle = '#000000';
   ctx.fillRect(0, 0, width, height);
 
-  const margin = 30;
-  const frameW = width - margin * 2;
-  const frameH = Math.round(frameW * 0.72);
-
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(margin - 4, margin - 4, frameW + 8, frameH + 8);
+  ctx.fillRect(margin - 5, margin - 5, frameW + 10, frameH + 10);
   ctx.fillStyle = '#000000';
   ctx.fillRect(margin, margin, frameW, frameH);
 
@@ -646,29 +739,12 @@ async function generateDemotivational({
 
   ctx.strokeStyle = 'rgba(255,255,255,0.5)';
   ctx.lineWidth = 2;
-  ctx.strokeRect(margin + 1, margin + 1, frameW - 2, frameH - 2);
+  ctx.strokeRect(margin, margin, frameW, frameH);
 
-  const textTop = margin + frameH + 34;
-  const textBottom = height - margin;
-  const gap = 18;
-  const titleHeight = Math.round((textBottom - textTop - gap) * 0.56);
-  const subtitleHeight = textBottom - textTop - gap - titleHeight;
-
-  await drawPosterLine(ctx, title, width, textTop, titleHeight, {
-    size: 66,
-    minSize: 22,
-    weight: 'bold',
-    family: FONT_STACK,
-    color: '#ffffff',
-  });
-
-  await drawPosterLine(ctx, subtitle, width, textTop + titleHeight + gap, subtitleHeight, {
-    size: 38,
-    minSize: 16,
-    weight: 'italic',
-    family: UI_FONT,
-    color: '#e3e5e8',
-  });
+  titlePlan.maxHeight = titlePlan.height;
+  subtitlePlan.maxHeight = subtitlePlan.height;
+  drawPreparedTextBlock(ctx, titlePlan);
+  drawPreparedTextBlock(ctx, subtitlePlan);
 
   return canvas.toBuffer('image/png');
 }
@@ -681,13 +757,17 @@ async function generateChatScreenshot({
   const headerHeight = 56;
   const horizontalPadding = 24;
   const avatarSize = 48;
-  const rowHeight = 108;
+  const rowHeight = 124;
   const topPadding = 20;
   const bottomPadding = 24;
-  const list = Array.isArray(messages) ? messages : [];
-  const height = headerHeight + topPadding + list.length * rowHeight + bottomPadding;
-
-  const canvas = createCanvas(width, height);
+  const sourceMessages = Array.isArray(messages) ? messages : [];
+  const list = sourceMessages.slice(0, MAX_CHAT_ROWS);
+  const moreCount = Math.max(0, sourceMessages.length - list.length);
+  const rawHeight = headerHeight + topPadding + list.length * rowHeight + (moreCount ? 44 : 0) + bottomPadding;
+  const bounded = createBoundedCanvas(width, rawHeight, 900, headerHeight + topPadding + bottomPadding, 480, 240);
+  const { canvas } = bounded;
+  width = bounded.width;
+  const height = bounded.height;
   const ctx = canvas.getContext('2d');
 
   ctx.fillStyle = '#313338';
@@ -701,10 +781,21 @@ async function generateChatScreenshot({
   ctx.fillStyle = '#80848e';
   ctx.font = `bold 28px ${UI_FONT}`;
   drawText(ctx, '#', horizontalPadding, headerHeight / 2 + 1);
-
   ctx.fillStyle = '#f2f3f5';
-  ctx.font = `bold 22px ${UI_FONT}`;
-  drawText(ctx, channelName, horizontalPadding + 22, headerHeight / 2 + 1);
+  await drawRichTextBlock(ctx, channelName, {
+    x: horizontalPadding + 22,
+    y: 4,
+    maxWidth: width - horizontalPadding * 2 - 22,
+    maxHeight: headerHeight - 8,
+    initialSize: 22,
+    minSize: 12,
+    fontFamily: UI_FONT,
+    weight: 'bold',
+    align: 'left',
+    verticalAlign: 'center',
+    stroke: false,
+    maxLines: 1,
+  });
 
   let y = headerHeight + topPadding;
 
@@ -725,22 +816,47 @@ async function generateChatScreenshot({
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.font = `bold 20px ${UI_FONT}`;
+    const timestampWidth = message.timestamp ? Math.min(144, Math.max(72, width * 0.18)) : 0;
+    const nameWidth = Math.max(40, maxWidth - timestampWidth - (timestampWidth ? 12 : 0));
     ctx.fillStyle = message.color || '#f2f3f5';
-    drawText(ctx, message.displayName || 'Unknown', textX, y);
-    const nameWidth = measureText(ctx, message.displayName || 'Unknown');
+    await drawRichTextBlock(ctx, message.displayName || 'Unknown', {
+      x: textX,
+      y,
+      maxWidth: nameWidth,
+      maxHeight: 25,
+      initialSize: 20,
+      minSize: 12,
+      fontFamily: UI_FONT,
+      weight: 'bold',
+      align: 'left',
+      verticalAlign: 'top',
+      stroke: false,
+      maxLines: 1,
+    });
 
     if (message.timestamp) {
-      ctx.font = `500 14px ${UI_FONT}`;
-      ctx.fillStyle = '#949ba4';
-      drawText(ctx, message.timestamp, textX + nameWidth + 12, y + 4);
+      await drawRichTextBlock(ctx, message.timestamp, {
+        x: textX + maxWidth - timestampWidth,
+        y: y + 2,
+        maxWidth: timestampWidth,
+        maxHeight: 22,
+        initialSize: 14,
+        minSize: 10,
+        fontFamily: UI_FONT,
+        weight: '500',
+        align: 'right',
+        verticalAlign: 'top',
+        color: '#949ba4',
+        stroke: false,
+        maxLines: 1,
+      });
     }
 
     await drawRichTextBlock(ctx, message.content || '', {
       x: textX,
-      y: y + 28,
+      y: y + 31,
       maxWidth,
-      maxHeight: rowHeight - 36,
+      maxHeight: rowHeight - 42,
       initialSize: 20,
       minSize: 16,
       step: 1,
@@ -757,11 +873,32 @@ async function generateChatScreenshot({
     y += rowHeight;
   }
 
+  if (moreCount) {
+    await drawRichTextBlock(ctx, `… ${moreCount} additional messages omitted`, {
+      x: horizontalPadding,
+      y: height - bottomPadding - 38,
+      maxWidth: width - horizontalPadding * 2,
+      maxHeight: 30,
+      initialSize: 16,
+      minSize: 12,
+      fontFamily: UI_FONT,
+      weight: '400',
+      color: '#949ba4',
+      align: 'center',
+      verticalAlign: 'center',
+      stroke: false,
+      maxLines: 1,
+    });
+  }
+
   return canvas.toBuffer('image/png');
 }
 
 async function generateComic({ left = {}, right = {}, width = 1040, height = 560 } = {}) {
-  const canvas = createCanvas(width, height);
+  const bounded = createBoundedCanvas(width, height, 1040, 560, 640, 400);
+  const { canvas } = bounded;
+  width = bounded.width;
+  height = bounded.height;
   const ctx = canvas.getContext('2d');
 
   const background = ctx.createLinearGradient(0, 0, width, height);
@@ -866,7 +1003,7 @@ async function generateComic({ left = {}, right = {}, width = 1040, height = 560
       x: panel.x + 28,
       y: top + 144,
       maxWidth: panelW - 56,
-      maxHeight: panelH - 144 - 24,
+      maxHeight: Math.max(1, panelH - 168),
       initialSize: 30,
       minSize: 16,
       step: 2,
@@ -895,7 +1032,16 @@ async function generateWrapped({
   width = 1000,
   height = 900,
 } = {}) {
-  const canvas = createCanvas(width, height);
+  const rows = Array.isArray(leaderboard)
+    ? leaderboard.filter((row) => row && typeof row === 'object').slice(0, 5)
+    : [];
+  const rowTop = 244;
+  const rowHeight = 116;
+  const requiredHeight = rowTop + rows.length * rowHeight + 60;
+  const bounded = createBoundedCanvas(width, Math.max(Number(height) || 0, requiredHeight), 1000, 900, 480, 500);
+  const { canvas } = bounded;
+  width = bounded.width;
+  height = bounded.height;
   const ctx = canvas.getContext('2d');
 
   const background = ctx.createLinearGradient(0, 0, width, height);
@@ -965,10 +1111,15 @@ async function generateWrapped({
     });
   }
 
-  const rows = Array.isArray(leaderboard) ? leaderboard.slice(0, 5) : [];
-  const maxCount = rows.length ? Math.max(...rows.map((row) => Number(row.count) || 0), 1) : 1;
-  const rowTop = 244;
-  const rowHeight = 116;
+  const countOf = (row) => {
+    try {
+      const value = Number(row.count);
+      return Number.isFinite(value) ? Math.max(0, Math.min(value, 1_000_000_000_000)) : 0;
+    } catch {
+      return 0;
+    }
+  };
+  const maxCount = rows.length ? Math.max(...rows.map(countOf), 1) : 1;
 
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
@@ -1006,7 +1157,7 @@ async function generateWrapped({
     await drawRichTextBlock(ctx, row.displayName || 'Unknown', {
       x: 238,
       y: y + 16,
-      maxWidth: width - 238 - 200,
+      maxWidth: Math.max(24, width - 238 - 190),
       maxHeight: 32,
       initialSize: 24,
       minSize: 14,
@@ -1025,7 +1176,7 @@ async function generateWrapped({
     ctx.font = `500 16px ${UI_FONT}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    drawText(ctx, `${Number(row.count) || 0} msgs`, width - 84, y + 30);
+    drawText(ctx, `${countOf(row).toLocaleString()} msgs`, width - 84, y + 30);
     ctx.restore();
 
     const barX = 238;
@@ -1039,7 +1190,7 @@ async function generateWrapped({
     ctx.fill();
     ctx.restore();
 
-    const fillW = Math.max(8, Math.round(barW * ((Number(row.count) || 0) / maxCount)));
+    const fillW = Math.max(8, Math.round(barW * (countOf(row) / maxCount)));
     ctx.save();
     roundRectPath(ctx, barX, barY, fillW, barH, 7);
     const barGradient = ctx.createLinearGradient(barX, 0, barX + fillW, 0);
