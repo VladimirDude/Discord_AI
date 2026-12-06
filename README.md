@@ -32,15 +32,15 @@ No api key required, server has its own brain, stored locally using sqlite
 | feature | description |
 | :--- | :--- |
 | **server-trained brain** | Learns how your server talks, down to individual members’ vocabulary. |
-| **Native image rendering** | Makes Impact memes, quote cards, fake arguments, comics and more. |
-| **Interactive games** | Think you know your friends? Guess who actually said a quote. |
-| **Creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
-| **Media library** | Remembers image and GIF links for future meme material. |
-| **Automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
-| **Unicode rendering** | Bundled Armenian and symbol fallback fonts, with emoji image rendering. |
-| **Two command interfaces** | Slash commands and `d.` prefix commands. |
-| **Channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
-| **Persistent storage** | SQLite-backed messages, media, emojis and settings. |
+| **native image rendering** | Makes Impact memes, quote cards, fake arguments, comics and more. |
+| **interactive games** | Think you know your friends? Guess who actually said a quote. |
+| **creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
+| **media library** | Remembers image and GIF links for future meme material. |
+| **automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
+| **unicode rendering** | Bundled Armenian and symbol fallback fonts, with emoji image rendering. |
+| **two command interfaces** | Slash commands and `d.` prefix commands. |
+| **channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
+| **persistent storage** | SQLite-backed messages, media, emojis and settings. |
 
 ## quick start
 
@@ -70,12 +70,12 @@ DISCORD_TOKEN=your_bot_token
 CLIENT_ID=your_application_id
 ```
 
-`DISCORD_TOKEN` is required at runtime. The example configuration also includes `CLIENT_ID`; current command registration uses the logged-in bot's ID.
+`DISCORD_TOKEN` is required, the example config also includes `CLIENT_ID`
 
+in the [discord developer portal](https://discord.com/developers/applications), enable **Message Content Intent** and **Server Members Intent**. Invite the bot with the `bot` and `applications.commands` scopes.
 
-In the [discord developer portal](https://discord.com/developers/applications), enable **Message Content Intent** and **Server Members Intent**. Invite the bot with the `bot` and `applications.commands` scopes.
-
-Grant the bot View Channels, Send Messages, Read Message History, Attach Files, Embed Links and Add Reactions as needed for its features. Poll creation also requires permission to send polls.
+Grant the bot `View Channels`, `Send Messages`, `Read Message History`, `Attach Files`, `Embed Links` and `Add Reactions`. 
+> poll creation also requires permission to send polls
 
 ### 04 — starting the bot
 
@@ -93,59 +93,61 @@ In a channel you want domain to learn from run:
 /learn 
 ```
 
-Thats it. Try `/generate`, `/meme`, or just type `d.` to see what else it can do
+And youre done, try running `/generate`, `/meme`
+> you can also type `d.` to see what else it can do
 
-## Commands
+## commands
 
-All 23 slash commands have `d.` prefix counterparts. Member commands require an authorized channel. Square brackets indicate optional arguments; angle brackets indicate required arguments.
+> all 23 slash commands have `d.` prefix counterparts. 
+> member commands require an authorized channel. 
 
-### 🧠 Text & creativity
+### text and creativity
 
-| Command | Description |
+| command | description |
 | :--- | :--- |
-| `/generate [seed] [begin]` | Generate text with an optional seed word or opening phrase. |
-| `/event <emotion> [begin]` | Generate a mood-based message. |
-| `/song [seed]` | Generate a four-line verse using an AABB rhyme scheme. |
-| `/context` | Use recent channel conversation to guide a generated reply. |
-| `/impersonate <user> [seed]` | Generate a synthetic message based on a member's learned vocabulary. |
-| `/roast <user>` | Generate a humorous one-liner directed at a member. |
+| `/generate [seed] [begin]` | generate text with an optional seed word or opening phrase. |
+| `/event <emotion> [begin]` | generate a mood based message. |
+| `/song [seed]` | generate a four-line verse using an AABB rhyme scheme. |
+| `/context` | use recent channel conversation to guide a generated reply. |
+| `/impersonate <user> [seed]` | generate a synthetic message based on a member's learned vocabulary. |
+| `/roast <user>` | generate a humorous one-liner directed at a member. |
 | `/8ball <question>` | Ask the brain a question and receive a generated response with a verdict. |
 
-Available event moods: `angry`, `sad`, `hyped`, `confused`, `toxic`.
+> available event moods: `angry`, `sad`, `hyped`, `confused`, `toxic`.
 
-### 🎨 Images & media
+### images and media
 
-| Command | Description |
+| command | description |
 | :--- | :--- |
-| `/meme [user]` | Create an Impact-style meme using learned media or an avatar. |
-| `/quote [user]` | Render a dark Discord-style quote card. |
-| `/demotivate [user]` | Create a classic demotivational poster. |
-| `/vs <user1> <user2>` | Render a fictional four-message argument between two members. |
-| `/comic` | Generate a two-panel comic as a PNG. |
-| `/wrapped` | Render a server brain leaderboard card. |
-| `/gif [seed]` | Send a learned GIF with a generated caption. |
+| `/meme [user]` | generates a meme using learned media or pfps |
+| `/quote [user]` | Render a discord style quote card. |
+| `/demotivate [user]` | create a demotivational poster. |
+| `/vs <user1> <user2>` | render a fictional four message argument between two members. |
+| `/comic` | generate a two panel comic as a png. |
+| `/wrapped` | render a server brain leaderboard card. |
+| `/gif [seed]` | send a learned gif with a generated caption. |
 
-### 🎮 Games & utilities
+### games and utilities
 
-| Command | Description |
+| command | description |
 | :--- | :--- |
-| `/guesswho` | Guess who authored a learned quote in a 45-second button-based game. |
-| `/poll` | Create a native Discord poll with two generated answers and a 24-hour duration. |
-| `/stats` | View vocabulary, learned content, authorized channels and probabilities. |
-| `/help` | Display the command reference. |
+| `/guesswho` | guess who authored a learned quote in a 45 seconds. |
+| `/poll` | create a native discord poll with two generated answers and a 24 hour duration. |
+| `/stats` | view vocabulary, learned content, authorized channels and probabilities. |
+| `/help` | self explanatory |
 
-### 🛡️ Administration
+### administration
 
-| Command | Description |
+| command | description |
 | :--- | :--- |
-| `/learn [count]` | Authorize the current channel and import 100–5,000 recent messages (default: 2,500). |
-| `/unlearn` | Revoke authorization for the current channel. |
-| `/chance <percent>` | Set random reply probability (0–25%; default: 3%). |
-| `/reactchance <percent>` | Set random reaction probability (0–50%; default: 3%). |
-| `/wipe` | Delete learned server content while retaining authorized channels and settings. |
+| `/learn [count]` | authorize the current channel and import 100–5,000 recent messages (default: 2,500). |
+| `/unlearn` | unauthorize the current channel. |
+| `/chance <percent>` | set random reply probability (0–25%; default: 3%). |
+| `/reactchance <percent>` | set random reaction probability (0–50%; default: 3%). |
+| `/wipe` | delete learned server content while retaining authorized channels and settings. |
 
 <details>
-<summary><b>Prefix command examples</b></summary>
+<summary><b>prefix command examples</b></summary>
 
 ```text
 d.
@@ -162,13 +164,9 @@ d.chance 5
 d.reactchance 10
 ```
 
-Prefix argument parsing differs from slash command options. Use slash commands when you need separate named arguments.
-
 </details>
 
-## Architecture
-
-For the nerds (hi). Here’s what happens between someone sending a message and Domain replying.
+## architecture
 
 ```mermaid
 flowchart TD
@@ -185,9 +183,7 @@ flowchart TD
     I --> J
 ```
 
-### How does the brain actually work?
-
-Domain builds weighted transitions from pairs of consecutive tokens to their possible successors. Sentence boundaries are represented by special start and end tokens:
+### how does the brain actually work?
 
 ```text
 __START__ __START__ the server speaks __END__
@@ -200,9 +196,8 @@ __START__ __START__ the server speaks __END__
 | `the server` | `speaks` |
 | `server speaks` | `__END__` |
 
-Generation walks these transitions, with first-order fallback and optional seed or opening phrase support. Author-specific models, emotion scoring, rhyme heuristics and topic extraction power additional commands. Output checks attempt to reduce repetition and verbatim reuse, but novelty and grammatical correctness are not guaranteed.
 
-### Automatic interaction
+### automatic interaction
 
 Domain learns from human messages in authorized channels, can reply when mentioned, and can randomly reply or react according to guild settings. Random replies have an eight-second per-channel cooldown. Prefix commands are excluded from ordinary text learning.
 
@@ -222,42 +217,19 @@ Discord_AI/
 └── README.md
 ```
 
-## Data & privacy
+## data and privacy
 
-A bot that learns from chat should be clear about what it remembers.
+a bot that learns from chat should be clear about what it remembers.
 
-Domain stores learned content locally in SQLite at `./data/brain.db` by default. Override the location with `BRAIN_DB_PATH`.
+Domain stores learned content locally in sqlite at `./data/brain.db` by default, override the location with `BRAIN_DB_PATH`.
 
-| Data | Purpose |
+| data | purpose |
 | :--- | :--- |
-| Messages and associated IDs | Server and author-specific generation, quote games and statistics. |
-| Image and GIF URLs | Media reuse and rendering. |
-| Emojis | Learned reactions and statistics. |
-| Channel allowlist | Controls where ordinary learning and member commands operate. |
-| Guild settings | Stores reply and reaction probabilities. |
-
-> [!WARNING]
-> `/unlearn` stops future learning in a channel; it is not a deletion command. `/wipe` deletes learned messages, media, GIFs and emojis for the server, but preserves its allowlist and settings. Authorized channels can therefore begin accumulating data again.
-
-Inform members before enabling learning. Learned quotes may reproduce actual messages, while generated arguments and impersonations are synthetic and should not be presented as authentic statements. Media rendering and GIF resolution may contact external image or GIF hosts.
-
-## Hacking on Domain
-
-Changed something? Check that the JavaScript still parses:
-
-```bash
-npm run check
-```
-
-This checks the three main source files for syntax errors; it is not an integration test.
-
-| Technology | Role |
-| :--- | :--- |
-| [Node.js](https://nodejs.org/) | JavaScript runtime |
-| [discord.js](https://discord.js.org/) | Discord gateway and API |
-| [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) | Persistent database |
-| [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) | Native image generation |
-| [dotenv](https://github.com/motdotla/dotenv) | Environment configuration |
+| messages and associated ids | server and author specific generation, quote games and statistics. |
+| image and gif urls | media reuse and rendering. |
+| emojis | learned reactions and statistics. |
+| channel allowlist | controls where ordinary learning and member commands operate. |
+| guild settings | stores reply and reaction probabilities. |
 
 ---
 
