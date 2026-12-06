@@ -37,7 +37,7 @@ No api key required, server has its own brain, stored locally using sqlite
 | **creative generation** | Make it angry, confused, write a verse or respond to the current conversation. |
 | **media library** | Remembers image and GIF links for future meme material. |
 | **automatic interaction** | Talks back when pinged and occasionally joins in unprompted. |
-| **unicode rendering** | Bundled Armenian and symbol fallback fonts, with emoji image rendering. |
+| **unicode rendering** | Bundled Latin, Armenian, Cyrillic and symbol fonts, with emoji image rendering. |
 | **two command interfaces** | Slash commands and `d.` prefix commands. |
 | **channel-level controls** | Choose where it learns, how often it speaks and when to reset its brain. |
 | **persistent storage** | SQLite-backed messages, media, emojis and settings. |
@@ -47,6 +47,7 @@ No api key required, server has its own brain, stored locally using sqlite
 ### 01 — requirements
 
 - node.js **22 or newer** and npm
+- no system font package or graphical session is required; Domain registers its bundled fonts before rendering
 - a discord application with a bot token 
 
 ### 02 — installation
@@ -206,7 +207,7 @@ Domain learns from human messages in authorized channels, can reply when mention
 ```text
 Discord_AI/
 ├── assets/
-│   └── fonts/          # Bundled fallback fonts
+│   └── fonts/          # Bundled fonts and SIL Open Font License notices
 ├── src/
 │   ├── index.js        # Discord client, commands and events
 │   ├── brain.js        # SQLite, learning and generation
@@ -216,6 +217,12 @@ Discord_AI/
 ├── package.json
 └── README.md
 ```
+
+### fonts and licensing
+
+Image text uses bundled Anton and Noto fonts, so rendering is consistent across Linux, macOS and Windows and does not depend on system fonts or font downloads at startup. `@napi-rs/canvas` registers these files synchronously; character coverage data selects a face for each script when the primary face does not contain a glyph. The existing custom Discord emoji and Twemoji image rendering remains in place.
+
+Anton, Noto Sans, Noto Sans Armenian, Noto Sans Symbols, Noto Sans Symbols 2, and Noto Sans Math are distributed under the SIL Open Font License 1.1. Copyright notices and the full license are in [`assets/fonts/OFL.txt`](assets/fonts/OFL.txt).
 
 ## data and privacy
 

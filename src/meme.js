@@ -1,93 +1,7 @@
 'use strict';
 
-const fs = require('fs');
-const path = require('path');
-const { createCanvas, loadImage, GlobalFonts, setTextRenderer } = require('@napi-rs/canvas');
-
-if (typeof setTextRenderer === 'function') {
-  try {
-    setTextRenderer('system');
-  } catch {
-    /* renderer unavailable in this build; fall back to system font resolution */
-  }
-}
-
-const EMOJI_FALLBACK_FAMILY = 'EmojiFallback';
-const ARMENIAN_FALLBACK_FAMILY = 'ArmenianFallback';
-const SYMBOL_FALLBACK_FAMILY = 'SymbolFallback';
-
-const FALLBACK_FONT_PATHS = {
-  [EMOJI_FALLBACK_FAMILY]: [
-    '/System/Library/Fonts/Apple Color Emoji.ttc',
-    '/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf',
-  ],
-  [ARMENIAN_FALLBACK_FAMILY]: [
-    path.join(__dirname, '..', 'assets', 'fonts', 'NotoSansArmenian-Regular.ttf'),
-    '/System/Library/Fonts/NotoSansArmenian.ttc',
-    '/System/Library/Fonts/Supplemental/Mshtakan.ttc',
-  ],
-  [SYMBOL_FALLBACK_FAMILY]: [
-    path.join(__dirname, '..', 'assets', 'fonts', 'NotoSansSymbols2-Regular.ttf'),
-    '/System/Library/Fonts/Apple Symbols.ttf',
-    '/System/Library/Fonts/Supplemental/Arial Unicode.ttf',
-    '/System/Library/Fonts/Supplemental/CJKSymbolsFallback.ttc',
-  ],
-};
-
-for (const [family, fontPaths] of Object.entries(FALLBACK_FONT_PATHS)) {
-  for (const fontPath of fontPaths) {
-    try {
-      if (fs.existsSync(fontPath)) {
-        GlobalFonts.registerFromPath(fontPath, family);
-      }
-    } catch (error) {
-      console.error(`Failed to register font ${fontPath} as ${family}:`, error.message);
-    }
-  }
-}
-
-const FALLBACK_FONT_URLS = [
-  {
-    family: ARMENIAN_FALLBACK_FAMILY,
-    filename: 'NotoSansArmenian-Regular.ttf',
-    url: 'https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansArmenian/NotoSansArmenian-Regular.ttf',
-  },
-  {
-    family: SYMBOL_FALLBACK_FAMILY,
-    filename: 'NotoSansSymbols2-Regular.ttf',
-    url: 'https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf',
-  },
-];
-
-function registerFallbackFonts() {
-  const fontsDir = path.join(__dirname, '..', 'assets', 'fonts');
-  try {
-    const timer = setTimeout(async () => {
-      for (const entry of FALLBACK_FONT_URLS) {
-        try {
-          const res = await fetch(entry.url, { signal: AbortSignal.timeout(15000) });
-          if (!res.ok) continue;
-          const buf = Buffer.from(await res.arrayBuffer());
-          if (buf.length === 0) continue;
-          fs.mkdirSync(fontsDir, { recursive: true });
-          const localPath = path.join(fontsDir, entry.filename);
-          fs.writeFileSync(localPath, buf);
-          GlobalFonts.registerFromPath(localPath, entry.family);
-        } catch {
-          /* best-effort; the system fonts above already cover these glyphs */
-        }
-      }
-    }, 0);
-    if (timer && typeof timer.unref === 'function') timer.unref();
-  } catch {
-    /* best-effort */
-  }
-}
-
-registerFallbackFonts();
-
-const FONT_STACK = `Impact, "Arial Black", "Helvetica Neue", "Arial Unicode", "${ARMENIAN_FALLBACK_FAMILY}", "${SYMBOL_FALLBACK_FAMILY}", "${EMOJI_FALLBACK_FAMILY}", sans-serif`;
-const UI_FONT = `"Helvetica Neue", Arial, "Segoe UI", "Arial Unicode", "${ARMENIAN_FALLBACK_FAMILY}", "${SYMBOL_FALLBACK_FAMILY}", "${EMOJI_FALLBACK_FAMILY}", sans-serif`;
+const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const { FONT_STACK, UI_FONT, drawText, measureText } = require('./font-rendering');
 
 const EMOJI_MODIFIER_PATTERN = '(?:\\uFE0F|\\p{Emoji_Modifier})*';
 const EMOJI_BASE_PATTERN = `\\p{Extended_Pictographic}${EMOJI_MODIFIER_PATTERN}`;
@@ -170,7 +84,7 @@ function drawAvatar(ctx, img, x, y, size, name, ringColor = '#5865f2') {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const initial = (String(name || '?').trim()[0] || '?').toUpperCase();
-    ctx.fillText(initial, x + size / 2, y + size / 2 + 2);
+    drawText(ctx, initial, x + size / 2, y + size / 2 + 2);
   }
   ctx.restore();
 
@@ -296,7 +210,7 @@ function measureAtoms(ctx, atoms, fontSize) {
       atom.width = emojiSize + Math.round(fontSize * 0.08);
       atom.height = emojiSize;
     } else {
-      atom.width = ctx.measureText(atom.value).width;
+      atom.width = measureText(ctx, atom.value);
       atom.height = fontSize;
     }
   }
@@ -304,7 +218,7 @@ function measureAtoms(ctx, atoms, fontSize) {
 }
 
 function layoutAtoms(ctx, atoms, maxWidth) {
-  const spaceWidth = ctx.measureText(' ').width;
+  const spaceWidth = measureText(ctx, ' ');
   const lines = [];
   let current = { atoms: [], width: 0 };
 
@@ -365,20 +279,20 @@ function drawRichLines(ctx, lines, options) {
           if (stroke) {
             ctx.lineWidth = strokeWidth;
             ctx.strokeStyle = '#000000';
-            ctx.strokeText(atom.value, cursor, centerY);
+            drawText(ctx, atom.value, cursor, centerY, { fill: false, stroke: true });
           }
           ctx.fillStyle = color;
-          ctx.fillText(atom.value, cursor, centerY);
+          drawText(ctx, atom.value, cursor, centerY);
         }
         cursor += atom.width;
       } else {
         if (stroke) {
           ctx.lineWidth = strokeWidth;
           ctx.strokeStyle = '#000000';
-          ctx.strokeText(atom.value, cursor, centerY);
+          drawText(ctx, atom.value, cursor, centerY, { fill: false, stroke: true });
         }
         ctx.fillStyle = color;
-        ctx.fillText(atom.value, cursor, centerY);
+        drawText(ctx, atom.value, cursor, centerY);
         cursor += atom.width;
       }
     }
@@ -445,7 +359,7 @@ async function drawRichTextBlock(ctx, text, options) {
     lines = lines.slice(0, limit);
     const lastLine = lines[lines.length - 1];
     ctx.font = font;
-    const ellipsisWidth = ctx.measureText('\u2026').width;
+    const ellipsisWidth = measureText(ctx, '\u2026');
     while (lastLine.atoms.length > 0 && lastLine.width + ellipsisWidth > maxWidth) {
       const removed = lastLine.atoms.pop();
       lastLine.width -= removed.gap + removed.atom.width;
@@ -786,11 +700,11 @@ async function generateChatScreenshot({
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#80848e';
   ctx.font = `bold 28px ${UI_FONT}`;
-  ctx.fillText('#', horizontalPadding, headerHeight / 2 + 1);
+  drawText(ctx, '#', horizontalPadding, headerHeight / 2 + 1);
 
   ctx.fillStyle = '#f2f3f5';
   ctx.font = `bold 22px ${UI_FONT}`;
-  ctx.fillText(channelName, horizontalPadding + 22, headerHeight / 2 + 1);
+  drawText(ctx, channelName, horizontalPadding + 22, headerHeight / 2 + 1);
 
   let y = headerHeight + topPadding;
 
@@ -813,13 +727,13 @@ async function generateChatScreenshot({
     ctx.textBaseline = 'top';
     ctx.font = `bold 20px ${UI_FONT}`;
     ctx.fillStyle = message.color || '#f2f3f5';
-    ctx.fillText(message.displayName || 'Unknown', textX, y);
-    const nameWidth = ctx.measureText(message.displayName || 'Unknown').width;
+    drawText(ctx, message.displayName || 'Unknown', textX, y);
+    const nameWidth = measureText(ctx, message.displayName || 'Unknown');
 
     if (message.timestamp) {
       ctx.font = `500 14px ${UI_FONT}`;
       ctx.fillStyle = '#949ba4';
-      ctx.fillText(message.timestamp, textX + nameWidth + 12, y + 4);
+      drawText(ctx, message.timestamp, textX + nameWidth + 12, y + 4);
     }
 
     await drawRichTextBlock(ctx, message.content || '', {
@@ -861,7 +775,7 @@ async function generateComic({ left = {}, right = {}, width = 1040, height = 560
   ctx.font = `bold 30px ${UI_FONT}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('SERVER COMIC', 36, 46);
+  drawText(ctx, 'SERVER COMIC', 36, 46);
   ctx.restore();
 
   const margin = 32;
@@ -1076,7 +990,7 @@ async function generateWrapped({
     ctx.font = `bold 42px ${UI_FONT}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`#${row.rank || index + 1}`, 82, y + rowH / 2);
+    drawText(ctx, `#${row.rank || index + 1}`, 82, y + rowH / 2);
     ctx.restore();
 
     let avatarImg = null;
@@ -1111,7 +1025,7 @@ async function generateWrapped({
     ctx.font = `500 16px ${UI_FONT}`;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillText(`${Number(row.count) || 0} msgs`, width - 84, y + 30);
+    drawText(ctx, `${Number(row.count) || 0} msgs`, width - 84, y + 30);
     ctx.restore();
 
     const barX = 238;
@@ -1141,7 +1055,7 @@ async function generateWrapped({
   ctx.font = `500 18px ${UI_FONT}`;
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText('Domain \u2022 trained on your server', 60, height - 46);
+  drawText(ctx, 'Domain \u2022 trained on your server', 60, height - 46);
   ctx.restore();
 
   return canvas.toBuffer('image/png');
