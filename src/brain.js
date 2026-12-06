@@ -14,14 +14,8 @@ const HYBRID_JUMP_CHANCE = 0.35;
 const RECENT_LIMIT = 25;
 const ANTI_VERBATIM_ATTEMPTS = 10;
 const DEFAULT_REACT_CHANCE = 3;
+const DEFAULT_CHAOS_CHANCE = 0;
 const FALLBACK_EMOJIS = ['💀', '😭', '🔥', '🗿', '🧢', '👀', '🫡'];
-
-const CHAOS_CHANCE = 1;
-const CHAOS_MIN_MESSAGES = 7;
-const CHAOS_MAX_MESSAGES = 14;
-const CHAOS_DELAY = 670;//nya~
-const CHAOS_COOLDOWN = 10 * 60 * 1000;
-const cooldownCHAOS = new Map()
 
 const EMOTION_LEXICON = {
   angry: ['angry', 'mad', 'furious', 'hate', 'hated', 'stupid', 'idiot', 'annoying', 'rage', 'raging', 'trash', 'garbage', 'trash', 'unacceptable', 'wtf', 'cringe', 'clown', 'seethe', '😡', '🤬', '😤', '💢'],
@@ -217,6 +211,11 @@ db.exec(`
   );
 `);
 
+const settingsColumns = db.prepare('PRAGMA table_info(settings)').all();
+if (!settingsColumns.some((column) => column.name === 'chaos_chance')) {
+  db.exec('ALTER TABLE settings ADD COLUMN chaos_chance REAL NOT NULL DEFAULT 0');
+}
+
 const messageColumns = db.prepare('PRAGMA table_info(messages)').all();
 if (!messageColumns.some((column) => column.name === 'message_id')) {
   db.exec('ALTER TABLE messages ADD COLUMN message_id TEXT');
@@ -296,10 +295,16 @@ const stmt = {
     ON CONFLICT(guild_id) DO UPDATE SET reply_chance = excluded.reply_chance, updated_at = excluded.updated_at
   `),
   getReactSetting: db.prepare('SELECT react_chance FROM settings WHERE guild_id = ?'),
+  getChaosSetting: db.prepare('SELECT chaos_chance FROM settings WHERE guild_id = ?'),
   upsertReactSetting: db.prepare(`
     INSERT INTO settings (guild_id, react_chance, updated_at)
     VALUES (?, ?, ?)
     ON CONFLICT(guild_id) DO UPDATE SET react_chance = excluded.react_chance, updated_at = excluded.updated_at
+  `),
+  upsertChaosSetting: db.prepare(`
+    INSERT INTO settings (guild_id, react_chance, chaos_chance, updated_at)
+    VALUES (?, ${DEFAULT_REACT_CHANCE}, ?, ?)
+    ON CONFLICT(guild_id) DO UPDATE SET chaos_chance = excluded.chaos_chance, updated_at = excluded.updated_at
   `),
 };
 
@@ -1017,10 +1022,6 @@ function saveMedia(guildId, channelId, url, authorId, createdAt = Date.now()) {
     ).changes > 0
   );
 }
-if (!message.guild || message.author.bot) return;
-  triggerChaos(message).catch(error => {
-  console.error('Chaos mode error:', error);
-});
 function getRandomMedia(guildId) {
   const row = stmt.randomMedia.get(String(guildId));
   return row ? row.url : null;
@@ -1191,6 +1192,15 @@ function setReactChance(guildId, percent) {
   stmt.upsertReactSetting.run(String(guildId), Number(percent), Date.now());
 }
 
+function getChaosChance(guildId) {
+  const row = stmt.getChaosSetting.get(String(guildId));
+  return row ? Number(row.chaos_chance) : DEFAULT_CHAOS_CHANCE;
+}
+
+function setChaosChance(guildId, percent) {
+  stmt.upsertChaosSetting.run(String(guildId), Number(percent), Date.now());
+}
+
 const wipeGuildTx = db.transaction((guildId) => {
   const id = String(guildId);
   const messages = stmt.deleteMessages.run(id).changes;
@@ -1218,41 +1228,8 @@ function getStats(guildId) {
     emojis: stmt.countEmojis.get(String(guildId)).c,
     chance: getChance(guildId),
     reactChance: getReactChance(guildId),
+    chaosChance: getChaosChance(guildId),
   };
-}
-async function triggerChaos(message){
-  const channelId = message.channel.id;
-  const now = Date.now();
-  const lastChaos = cooldownCHAOS.get(channelID) || 0;
-  if (now - lastChaos < CHAOS_COOLDOWN) return;
-
-  // Random activation chance
-  if (Math.random() * 100 >= CHAOS_CHANCE) return;
-
-  // Pick burst size
-  const count = Math.floor(
-    Math.random() * (CHAOS_MAX_MESSAGES - CHAOS_MIN_MESSAGES + 1)
-  ) + CHAOS_MIN_MESSAGES;
-
-  // Start cooldown immediately
-  chaosCooldowns.set(channelId, now);
-
-  for (let i = 0; i < count; i++) {
-    const reply = brain.generateText(message.guild.id);
-
-    if (!reply) break;
-
-    await message.channel.send({
-      content: reply,
-      allowedMentions: { parse: [] }
-    });
-
-    if (i < count - 1) {
-      await new Promise(resolve =>
-        setTimeout(resolve, CHAOS_DELAY)
-      );
-    }
-  }
 }
 module.exports = {
   START,
@@ -1290,6 +1267,8 @@ module.exports = {
   setChance,
   getReactChance,
   setReactChance,
+  getChaosChance,
+  setChaosChance,
   wipeGuild,
   getStats,
   tokenize,

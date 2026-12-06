@@ -10,7 +10,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-Storage-9370DB?style=for-the-badge&logo=sqlite&logoColor=white)
 ![Canvas](https://img.shields.io/badge/Canvas-Native_Rendering-5865F2?style=for-the-badge)
 
-![Commands](https://img.shields.io/badge/Commands-23-9370DB?style=flat-square)
+![Commands](https://img.shields.io/badge/Commands-24-9370DB?style=flat-square)
 ![Model](https://img.shields.io/badge/Model-Order--2_Markov-9370DB?style=flat-square)
 ![Hosting](https://img.shields.io/badge/Hosting-Self--hosted-9370DB?style=flat-square)
 
@@ -100,7 +100,7 @@ And youre done, try running `/generate`, `/meme`
 
 ## commands
 
-> all 23 slash commands have `d.` prefix counterparts. 
+> all 24 slash commands have `d.` prefix counterparts.
 > member commands require an authorized channel. 
 
 ### text and creativity
@@ -146,6 +146,7 @@ And youre done, try running `/generate`, `/meme`
 | `/unlearn` | unauthorize the current channel. |
 | `/chance <percent>` | set random reply probability (0–25%; default: 3%). |
 | `/reactchance <percent>` | set random reaction probability (0–50%; default: 3%). |
+| `/chaos <percent>` | set synthetic burst chance (0–10%; default: off). Admin only; bursts run only in `/learn`-authorized channels. |
 | `/wipe` | delete learned server content while retaining authorized channels and settings. |
 
 <details>

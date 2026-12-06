@@ -19,6 +19,7 @@ const {
 
 const brain = require('./brain');
 const meme = require('./meme');
+const { createChaosBurst } = require('./chaos-mode');
 
 const TOKEN = process.env.DISCORD_TOKEN;
 if (!TOKEN) {
@@ -38,6 +39,7 @@ const client = new Client({
 
 const RANDOM_REPLY_COOLDOWN_MS = 8000;
 const channelCooldowns = new Map();
+const chaosBurst = createChaosBurst();
 
 const commands = [
   new SlashCommandBuilder()
@@ -209,6 +211,19 @@ const commands = [
         .setRequired(true)
         .setMinValue(0)
         .setMaxValue(50),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('chaos')
+    .setDescription('Set the random synthetic message burst chance (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addIntegerOption((option) =>
+      option
+        .setName('percent')
+        .setDescription('Burst chance from 0 (off) to 10 percent')
+        .setRequired(true)
+        .setMinValue(0)
+        .setMaxValue(10),
     ),
 
   new SlashCommandBuilder()
@@ -1234,6 +1249,40 @@ async function handleReactChance(ctx) {
   });
 }
 
+async function handleChaos(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/chaos`.',
+      ephemeral: true,
+    });
+  }
+
+  const supplied = ctx.isPrefix ? ctx.options.getString() : ctx.options.getInteger('percent', true);
+  if (supplied === null || supplied === undefined || supplied === '') {
+    const current = brain.getChaosChance(ctx.guildId);
+    return ctx.reply({
+      content: `Chaos mode is **${current > 0 ? 'on' : 'off'}** (${current}%). It only runs in authorized channels. Set it with \`d.chaos <0-10>\`.`,
+      ephemeral: true,
+    });
+  }
+
+  const percent = Number(supplied);
+  if (!Number.isInteger(percent) || percent < 0 || percent > 10) {
+    return ctx.reply({
+      content: 'Chaos chance must be a whole number from 0% to 10% (0 disables chaos mode).',
+      ephemeral: true,
+    });
+  }
+
+  brain.setChaosChance(ctx.guildId, percent);
+  await ctx.reply({
+    content: percent === 0
+      ? 'Chaos mode is now **off**.'
+      : `Chaos mode is now **${percent}%**. Bursts only run in channels authorized with `/learn`.`,
+    ephemeral: true,
+  });
+}
+
 async function handleWipe(ctx) {
   if (!isAdmin(ctx)) {
     return ctx.reply({
@@ -1276,6 +1325,7 @@ async function handleStats(ctx) {
       { name: 'Learned emojis', value: String(stats.emojis), inline: true },
       { name: 'Random reply chance', value: `${stats.chance}%`, inline: true },
       { name: 'Random react chance', value: `${stats.reactChance}%`, inline: true },
+      { name: 'Chaos burst chance', value: `${stats.chaosChance}%`, inline: true },
     );
 
   if (channels.length > 0) {
@@ -1325,6 +1375,7 @@ async function handleHelp(ctx) {
     '`/unlearn` / `d.unlearn` — revoke this channel',
     '`/chance <percent>` / `d.chance 5` — random reply chance (0-25%)',
     '`/reactchance <percent>` / `d.reactchance 10` — random reaction chance (0-50%)',
+    '`/chaos <percent>` / `d.chaos [0-10]` — synthetic message burst chance (0 disables)',
     '`/wipe` / `d.wipe` — erase learned messages, media, GIFs, emojis',
   ].join('\n');
 
@@ -1373,10 +1424,11 @@ const COMMAND_HANDLERS = {
   unlearn: handleUnlearn,
   chance: handleChance,
   reactchance: handleReactChance,
+  chaos: handleChaos,
   wipe: handleWipe,
 };
 
-const ADMIN_COMMANDS = new Set(['learn', 'unlearn', 'chance', 'reactchance', 'wipe']);
+const ADMIN_COMMANDS = new Set(['learn', 'unlearn', 'chance', 'reactchance', 'chaos', 'wipe']);
 const VALID_PREFIX_COMMANDS = new Set(Object.keys(COMMAND_HANDLERS));
 
 async function handleUnknownPrefix(ctx, command) {
@@ -1415,7 +1467,7 @@ async function handlePrefixMessage(message) {
     return true;
   }
 
-  if (!allowed && command !== 'learn') return true;
+  if (!allowed && command !== 'learn' && command !== 'chaos') return true;
 
   if (ADMIN_COMMANDS.has(command) && !isAdmin(ctx)) {
     await ctx.reply({
@@ -1560,6 +1612,15 @@ client.on('messageCreate', async (message) => {
       });
       return;
     }
+
+    const chaosResult = await chaosBurst.trigger({
+      message,
+      chance: brain.getChaosChance(message.guild.id),
+      channelAllowed: allowed,
+      generateText: (guildId) => brain.generateText(guildId),
+      send: (content) => message.channel.send({ content, allowedMentions: { parse: [] } }),
+    });
+    if (chaosResult.triggered) return;
 
     const chance = brain.getChance(message.guild.id);
     if (chance <= 0) return;

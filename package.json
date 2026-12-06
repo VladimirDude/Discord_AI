@@ -5,7 +5,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/brain.js && node --check src/meme.js && node --check src/font-rendering.js && node --check src/rendering-utils.js",
+    "check": "node --check src/index.js && node --check src/brain.js && node --check src/meme.js && node --check src/font-rendering.js && node --check src/rendering-utils.js && node --check src/chaos-mode.js",
     "test": "node --test"
   },
   "engines": {
