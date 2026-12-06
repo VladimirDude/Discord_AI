@@ -149,6 +149,57 @@ And youre done, try running `/generate`, `/meme`
 | `/chaos <percent>` | set synthetic burst chance (0–10%; default: off). Admin only; bursts run only in `/learn`-authorized channels. |
 | `/wipe` | delete learned server content while retaining authorized channels and settings. |
 
+## atlas automatic deployment
+
+The optional Atlas updater checks `origin/main` every 60 seconds. It archives the fetched commit into `/home/aren/domain-deploy`, runs `npm ci`, `npm test`, and `npm run check` there as `aren`, then atomically switches the service to that validated release. The existing checkout, `.env`, and `/home/aren/Discord_AI/data` stay in place; each release links its `data` directory to that persistent data directory. Failed validation leaves the running bot alone. A failed startup health check switches back to the previous release.
+
+Install from the current upstream `main` without checking it out over Atlas's existing working tree:
+
+```bash
+cd /home/aren/Discord_AI
+git fetch --quiet origin main
+bundle=$(mktemp -d)
+git archive origin/main deploy | tar -x -C "$bundle"
+sudo bash "$bundle/deploy/install-atlas.sh"
+rm -rf "$bundle"
+```
+
+The installer deliberately leaves the timer disabled. Verify one manual deployment first:
+
+```bash
+sudo systemctl start domain-deploy.service
+sudo systemctl status domain.service domain-deploy.service --no-pager
+sudo journalctl -u domain-deploy.service -n 80 --no-pager
+readlink -f /home/aren/domain-deploy/current
+```
+
+Only after the deploy service reports that the release passed its startup health check, enable automatic checks:
+
+```bash
+sudo systemctl enable --now domain-deploy.timer
+systemctl list-timers domain-deploy.timer
+```
+
+To deploy manually later, use `sudo systemctl start domain-deploy.service`. Git and npm run inside the deploy service as `aren`; npm output is kept in mode-0600 files under `/home/aren/domain-deploy/logs` rather than copied into journald. Deployment status messages in journald contain commit IDs and phase results, not `.env` contents.
+
+Troubleshooting:
+
+```bash
+sudo journalctl -u domain-deploy.service -n 120 --no-pager
+sudo journalctl -u domain.service -n 100 --no-pager
+sudo -u aren ls -l /home/aren/domain-deploy/logs
+sudo systemctl show domain.service -p User -p WorkingDirectory -p ExecStart --no-pager
+sudo -u aren git -C /home/aren/Discord_AI status --short --branch
+```
+
+Remove the updater while keeping all validated releases and SQLite data:
+
+```bash
+sudo /usr/local/lib/domain-deploy/remove-atlas.sh
+```
+
+Removal disables the timer, restores the original `domain.service` checkout path, and preserves `/home/aren/domain-deploy` releases plus `/home/aren/Discord_AI/data`.
+
 <details>
 <summary><b>prefix command examples</b></summary>
 
