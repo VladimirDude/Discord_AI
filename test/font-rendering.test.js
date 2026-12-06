@@ -52,6 +52,10 @@ function countPixels(ctx, x, y, width, height, predicate) {
   return count;
 }
 
+function cropPixels(ctx, x, y, width, height) {
+  return Buffer.from(ctx.getImageData(x, y, width, height).data);
+}
+
 function solidPng(width, height, color) {
   const canvas = createCanvas(width, height);
   const ctx = canvas.getContext('2d');
@@ -87,6 +91,7 @@ test('bundled fonts render Latin, Armenian, Cyrillic, Greek, math, combining and
     ['Ω', 'Domain Sans'],
     ['שָׁלוֹם', 'Domain Sans'],
     ['سلام', 'Domain Sans'],
+    ['𐙚', 'Domain Sans'],
     ['𝙎', 'Domain Sans'],
     ['∑', 'Domain Sans'],
     ['e\u0301', 'Domain Sans'],
@@ -98,10 +103,38 @@ test('bundled fonts render Latin, Armenian, Cyrillic, Greek, math, combining and
   assert.deepEqual(graphemes('e\u0301👩‍🔬✈️'), ['e\u0301', '👩‍🔬', '✈️']);
   assert.equal(splitFontRuns('سلام', 'Domain Sans')[0].family, 'Domain Arabic');
   assert.equal(splitFontRuns('שָׁלוֹם', 'Domain Sans')[0].family, 'Domain Hebrew');
+  assert.equal(splitFontRuns('𐙚', 'Domain Sans')[0].family, 'Domain Linear A');
   const unsupported = splitFontRuns('🧪', 'Domain Sans');
   assert.equal(unsupported.length, 1);
   assert.equal(unsupported[0].unsupported, true);
   assert.match(unsupported[0].text, /^\[U\+1F9EA\]$/);
+});
+
+test('U+1065A renders as a real glyph in quote and vs display names', async () => {
+  const linearA = String.fromCodePoint(0x1065a);
+  const fallbackMarker = '[U+1065A]';
+  const quote = (displayName) => meme.generateQuoteCard({ displayName, timestamp: '12:34 PM', quote: 'Quote text' });
+  const actualQuote = await rasterize(await quote(linearA));
+  const markerQuote = await rasterize(await quote(fallbackMarker));
+  assert.ok(countPixels(actualQuote.ctx, 195, 55, 640, 60, (r, g, b) => r > 180 && g > 180 && b > 180) > 4);
+  assert.notDeepEqual(
+    cropPixels(actualQuote.ctx, 195, 55, 640, 60),
+    cropPixels(markerQuote.ctx, 195, 55, 640, 60),
+    'quote display name was rendered as the unsupported-codepoint marker',
+  );
+
+  const chat = (displayName) => meme.generateChatScreenshot({
+    channelName: 'general',
+    messages: [{ displayName, timestamp: '12:34 PM', content: 'Message text' }],
+  });
+  const actualChat = await rasterize(await chat(linearA));
+  const markerChat = await rasterize(await chat(fallbackMarker));
+  assert.ok(countPixels(actualChat.ctx, 84, 74, 420, 30, (r, g, b) => r > 170 && g > 170 && b > 170) > 4);
+  assert.notDeepEqual(
+    cropPixels(actualChat.ctx, 84, 74, 420, 30),
+    cropPixels(markerChat.ctx, 84, 74, 420, 30),
+    '/vs display name was rendered as the unsupported-codepoint marker',
+  );
 });
 
 test('image layout preserves aspect ratio, centers cover crops and clips at frame boundaries', () => {

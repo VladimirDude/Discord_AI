@@ -48,7 +48,7 @@ No api key required, server has its own brain, stored locally using sqlite
 
 - node.js **22 or newer** and npm
 - no system font package or graphical session is required; Domain registers its bundled fonts before rendering
-- bundled fonts are in `assets/fonts`; Noto and Anton are redistributable under the SIL Open Font License 1.1, with notices in `assets/fonts/OFL.txt`
+- bundled fonts are in `assets/fonts`; Noto Sans Linear A and the other Noto faces are redistributable under the SIL Open Font License 1.1, with notices in `assets/fonts/OFL.txt` and `assets/fonts/NotoSansLinearA-OFL.txt`
 - a discord application with a bot token 
 
 ### 02 — installation

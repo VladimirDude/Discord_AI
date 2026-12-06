@@ -13,6 +13,7 @@ const FONT_FACES = [
   { family: 'Domain Armenian', file: 'NotoSansArmenian-Regular.ttf' },
   { family: 'Domain Arabic', file: 'NotoSansArabic-Regular.ttf' },
   { family: 'Domain Hebrew', file: 'NotoSansHebrew-Regular.ttf' },
+  { family: 'Domain Linear A', file: 'NotoSansLinearA-Regular.ttf' },
   { family: 'Domain Symbols', file: 'NotoSansSymbols-Regular.ttf' },
   { family: 'Domain Symbols 2', file: 'NotoSansSymbols2-Regular.ttf' },
   { family: 'Domain Math', file: 'NotoSansMath-Regular.ttf' },
@@ -90,7 +91,7 @@ function splitFontRuns(text, primaryFamily) {
 }
 
 function fontWithFamily(font, family) {
-  const base = font.replace(/\s+"(?:Domain Impact|Domain Sans|Domain Armenian|Domain Arabic|Domain Hebrew|Domain Symbols(?: 2)?|Domain Math)"(?=\s*$)/, '');
+  const base = font.replace(/\s+"(?:Domain Impact|Domain Sans|Domain Armenian|Domain Arabic|Domain Hebrew|Domain Linear A|Domain Symbols(?: 2)?|Domain Math)"(?=\s*$)/, '');
   return `${base} "${family}"`;
 }
 

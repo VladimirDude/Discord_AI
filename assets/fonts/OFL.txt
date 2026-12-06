@@ -4,6 +4,7 @@ Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-gree
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/armenian)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew)
+Copyright 2022 The Noto Project Authors (https://github.com/notofonts/linear-a)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/symbols)
 Copyright 2022 The Noto Project Authors (https://github.com/notofonts/math)
 
