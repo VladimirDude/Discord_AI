@@ -43,8 +43,11 @@ if [[ ! -f "$new_release/.validated" ]] || [[ "$(cat "$new_release/.validated")"
   exit 1
 fi
 
-old_target=$(readlink -f "$ROOT/current" 2>/dev/null || true)
-if [[ -z "$old_target" ]]; then old_target=$REPO; fi
+if [[ -L "$ROOT/current" ]]; then
+  old_target=$(readlink -f "$ROOT/current" 2>/dev/null || true)
+else
+  old_target=$REPO
+fi
 if [[ ! -d "$old_target" ]]; then
   log 'current service target is unavailable; refusing activation'
   exit 1

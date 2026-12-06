@@ -34,6 +34,7 @@ test('deployment shell scripts parse and preserve the validation and locking gat
   assert.match(deploy, /runuser -u aren/);
   assert.match(deploy, /systemctl restart domain\.service/);
   assert.match(deploy, /restoring the previous service target/);
+  assert.match(deploy, /if \[\[ -L "\$ROOT\/current" \]\]/);
   assert.match(deploy, /_SYSTEMD_INVOCATION_ID=/);
   assert.match(timer, /OnUnitActiveSec=60s/);
   assert.match(service, /TimeoutStartSec=30min/);
