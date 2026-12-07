@@ -131,6 +131,9 @@ test('fresh install, same-commit rerun, credentials, paths with spaces and unins
   assert.equal(result.status, 0, result.stderr);
   assert.ok(fs.lstatSync(path.join(f.env.DOMAIN_DATA_DIR, 'current')).isSymbolicLink());
   assert.equal((fs.statSync(path.join(f.env.DOMAIN_CONFIG_DIR, 'domain.env')).mode & 0o077), 0);
+  const installedConfig = fs.readFileSync(path.join(f.env.DOMAIN_CONFIG_DIR, 'domain.env'), 'utf8');
+  assert.match(installedConfig, new RegExp(f.env.DISCORD_TOKEN));
+  assert.match(installedConfig, new RegExp(f.env.CLIENT_ID));
   assert.equal(`${result.stdout}${result.stderr}`.includes(f.env.DISCORD_TOKEN), false);
   const npmLog = fs.readFileSync(f.env.MOCK_NPM_LOG, 'utf8');
   assert.match(npmLog, /ci/); assert.match(npmLog, /test/); assert.match(npmLog, /run check/);

@@ -201,11 +201,11 @@ function ensureConfig() {
     // Preserve the repository's established credentials in place.
     const legacy = path.join(SOURCE, '.env');
     values = parseEnv(fs.readFileSync(legacy, 'utf8'));
-    return { file: legacy, values, legacy: true };
+    return { file: legacy, fileValues: values, values, legacy: true };
   }
   let token = values.DISCORD_TOKEN || process.env.DISCORD_TOKEN || '';
   let clientId = values.CLIENT_ID || process.env.CLIENT_ID || '';
-  return { file: ENV_FILE, values: { ...values, DISCORD_TOKEN: token, CLIENT_ID: clientId }, legacy: false };
+  return { file: ENV_FILE, fileValues: values, values: { ...values, DISCORD_TOKEN: token, CLIENT_ID: clientId }, legacy: false };
 }
 async function configure() {
   const config = ensureConfig();
@@ -217,8 +217,8 @@ async function configure() {
   if (!/^\d{5,30}$/.test(clientId)) throw new Error('CLIENT_ID must contain 5 to 30 digits; credentials were not written.');
   let original = fs.existsSync(config.file) ? fs.readFileSync(config.file, 'utf8') : '';
   const additions = [];
-  if (!config.values.DISCORD_TOKEN) additions.push(`DISCORD_TOKEN=${JSON.stringify(token)}`);
-  if (!config.values.CLIENT_ID) additions.push(`CLIENT_ID=${JSON.stringify(clientId)}`);
+  if (!config.fileValues.DISCORD_TOKEN) additions.push(`DISCORD_TOKEN=${JSON.stringify(token)}`);
+  if (!config.fileValues.CLIENT_ID) additions.push(`CLIENT_ID=${JSON.stringify(clientId)}`);
   if (additions.length) original += `${original && !original.endsWith('\n') ? '\n' : ''}${additions.join('\n')}\n`;
   if (!fs.existsSync(config.file) || additions.length) atomicWrite(config.file, original);
   try { fs.chmodSync(config.file, 0o600); } catch {}
