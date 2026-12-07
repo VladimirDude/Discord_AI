@@ -39,10 +39,15 @@ function createChaosBurst({
     let sent = 0;
 
     for (let index = 0; index < count; index += 1) {
-      const text = await generateText(guildId);
-      if (!text) break;
-      await send(text);
-      sent += 1;
+      try {
+        const text = await generateText(guildId);
+        if (!text) break;
+        await send(text);
+        sent += 1;
+      } catch (error){
+        console.error("Chaos Burst Failed.");
+        break;
+      }
       if (index < count - 1) await wait(delayMs);
     }
 
