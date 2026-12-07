@@ -44,10 +44,10 @@ function createChaosBurst({
         if (!text) break;
         await send(text);
         sent += 1;
-      } catch (error){
-        console.error("Chaos Burst Failed.");
-        break;
-      }
+     } catch (error) {
+  console.error("Chaos burst failed:", error?.message ?? String(error));
+  break;
+  }
       if (index < count - 1) await wait(delayMs);
     }
 
