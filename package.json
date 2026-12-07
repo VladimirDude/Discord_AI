@@ -5,7 +5,7 @@
   "main": "src/index.js",
   "scripts": {
     "start": "node src/index.js",
-    "check": "node --check src/index.js && node --check src/brain.js && node --check src/meme.js && node --check src/font-rendering.js && node --check src/rendering-utils.js && node --check src/chaos-mode.js && bash -n deploy/prepare-release.sh deploy/domain-deploy.sh deploy/install-atlas.sh deploy/remove-atlas.sh",
+    "check": "node --check src/index.js && node --check src/brain.js && node --check src/meme.js && node --check src/font-rendering.js && node --check src/rendering-utils.js && node --check src/chaos-mode.js && node --check installer/cli.js && node --check installer/platform.js && sh -n install.sh uninstall.sh && bash -n deploy/prepare-release.sh deploy/domain-deploy.sh deploy/install-atlas.sh deploy/remove-atlas.sh",
     "test": "node --test"
   },
   "engines": {

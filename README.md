@@ -44,48 +44,57 @@ No api key required, server has its own brain, stored locally using sqlite
 
 ## quick start
 
-### 01 — requirements
+Install from a clone with Node.js **22 or newer**, npm and Git:
 
-- node.js **22 or newer** and npm
-- no system font package or graphical session is required; Domain registers its bundled fonts before rendering
-- bundled fonts are in `assets/fonts`; Noto Sans Linear A and the other Noto faces are redistributable under the SIL Open Font License 1.1, with notices in `assets/fonts/OFL.txt` and `assets/fonts/NotoSansLinearA-OFL.txt`
-- a discord application with a bot token 
-
-### 02 — installation
-
-#### source 
-
-```bash
+```sh
 git clone https://github.com/VladimirDude/Discord_AI.git
 cd Discord_AI
-npm install
-cp .env.example .env
+./install.sh
 ```
 
+The installer detects Arch/EndeavourOS, Debian/Ubuntu, Fedora, Gentoo, Alpine, openSUSE and macOS. It offers missing packages through the detected package manager and never upgrades/replaces an existing Node.js installation. Native canvas and SQLite modules are installed using `npm ci`; Linux distributions need compatible prebuilt binaries or their usual native build tools. Alpine/musl compatibility depends on available `@napi-rs/canvas` and SQLite binaries and may require build tooling.
 
-### 03 — give it your token
+Choose foreground, a background service, or a background service with automatic updates. systemd user services and timers, launchd agents, and OpenRC services are supported; other environments use foreground mode. For systemd installations without a persistent user session, enable user lingering if the service should run after logout.
 
-open the `.env` and fill these in:
+Configuration is prompted securely and stored with user-only permissions under `~/.config/domain/`; application releases and SQLite data are under `~/.local/share/domain/`, and logs/state are under `~/.local/state/domain/`. Existing repository `.env` files and `data/brain.db` databases are reused. Existing credentials are preserved. Set `DOMAIN_NONINTERACTIVE=1`, `DISCORD_TOKEN` and `CLIENT_ID` for automated installs; select a mode with `DOMAIN_MODE=foreground|service|auto`. `DOMAIN_CONFIG_DIR`, `DOMAIN_DATA_DIR`, `DOMAIN_STATE_DIR` and `DOMAIN_BIN_DIR` customize paths.
 
-```dotenv
-DISCORD_TOKEN=your_bot_token
-CLIENT_ID=your_application_id
+In the [Discord developer portal](https://discord.com/developers/applications), enable **Message Content Intent** and **Server Members Intent**. Invite the bot with the `bot` and `applications.commands` scopes. The bot needs `View Channels`, `Send Messages`, `Read Message History`, `Attach Files`, `Embed Links` and `Add Reactions`. Poll creation also requires permission to send polls.
+
+### management
+
+```sh
+domainctl status
+domainctl logs
+domainctl doctor
+domainctl backup
 ```
 
-`DISCORD_TOKEN` is required, the example config also includes `CLIENT_ID`
+In service mode, use `domainctl start`, `stop` and `restart` to control the bot. Foreground mode's `domainctl start` runs in the terminal and Ctrl-C stops it. `domainctl update` stages the selected upstream branch separately, runs `npm ci`, `npm test` and `npm run check`, takes a consistent pre-update SQLite backup, then activates the release and checks startup health. `DOMAIN_BRANCH` selects the branch; automatic update interval defaults to 60 minutes and can be set with `DOMAIN_UPDATE_INTERVAL_MINUTES`. Keep at least two releases; `DOMAIN_RELEASES_TO_KEEP` configures retention (2–20). systemd and launchd schedule automatic updates when selected; OpenRC updates are manual or can be scheduled with the host's scheduler. Updates do not change the source checkout. Failed validation leaves the active release running; failed startup restores the previous code release. Database schema changes are not reversed automatically, so retain a database backup when rolling back across a migration.
 
-in the [discord developer portal](https://discord.com/developers/applications), enable **Message Content Intent** and **Server Members Intent**. Invite the bot with the `bot` and `applications.commands` scopes.
+`domainctl version` reports the active commit and last-fetched upstream status. `domainctl rollback` restores the prior application release. `domainctl repair` validates a fresh dependency installation in a separate release and activates it only after the service passes its health check. `domainctl doctor` checks Node, Git, configuration presence and permissions, database accessibility, service state and the release marker without printing credentials. `domainctl backup` uses SQLite's online backup API and stores a private snapshot under the managed data directory.
 
-Grant the bot `View Channels`, `Send Messages`, `Read Message History`, `Attach Files`, `Embed Links` and `Add Reactions`. 
-> poll creation also requires permission to send polls
+Remove the service and application releases while keeping configuration and data:
 
-### 04 — starting the bot
+```sh
+./uninstall.sh
+```
 
-```bash
-npm start
+Permanently removing persistent files requires an extra typed confirmation:
+
+```sh
+./uninstall.sh --remove-data
 ```
 
 Domain registers slash commands per guild at startup and when joining a new guild.
+
+### troubleshooting
+
+- If the installer reports an old Node.js version, install Node.js 22+ side by side using your preferred version manager, then rerun it. Domain will not replace the existing runtime.
+- Check `domainctl doctor`, `domainctl status` and `domainctl logs` first. User systemd logs are also available with `journalctl --user -u domain.service`.
+- If a native dependency fails under Alpine/musl, install compatible build tools and headers for your distribution, then rerun `./install.sh` or `domainctl update`.
+- On generic Linux systems without systemd/OpenRC, and on service managers the installer cannot detect, run `domainctl start` or `npm start` in a supervised foreground session.
+- macOS and OpenRC service files are user-specific. Automatic update scheduling is implemented for systemd and launchd; OpenRC uses manual `domainctl update` unless you schedule it yourself.
+- Bundled fonts in `assets/fonts` are redistributable under the SIL Open Font License 1.1. License notices are included as `assets/fonts/OFL.txt` and `assets/fonts/NotoSansLinearA-OFL.txt`.
 
 ### 05 — give it a brain
 

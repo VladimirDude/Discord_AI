@@ -1,6 +1,6 @@
 'use strict';
 
-require('dotenv').config();
+require('dotenv').config({ path: process.env.DOMAIN_ENV_FILE || undefined });
 
 const {
   Client,
@@ -1514,6 +1514,13 @@ async function onClientReady() {
   readyHandled = true;
 
   console.log(`Logged in as ${client.user.tag}`);
+  if (process.env.DOMAIN_HEALTH_FILE) {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const healthFile = path.resolve(process.env.DOMAIN_HEALTH_FILE);
+    fs.mkdirSync(path.dirname(healthFile), { recursive: true });
+    fs.writeFileSync(healthFile, `${process.pid}\n`, { mode: 0o600 });
+  }
 
   const purgedGifs = brain.purgeGifUrls();
   if (purgedGifs > 0) {
