@@ -1260,26 +1260,31 @@ async function generateTierlist({
   entries = [],
   caption = '',
   guildName = '',
-  width = 1000,
+  width = 0,
 } = {}) {
-  const labelWidth = 84;
+  const labelWidth = 104;
   const rowGap = 6;
-  const cellSize = 96;
-  const cellGap = 6;
-  const padding = 24;
-  const headerHeight = 88;
-  const captionHeight = 96;
+  const avatarSize = 64;
+  const cellWidth = 184;
+  const cellGap = 10;
+  const padding = 20;
+  const headerHeight = 80;
+  const captionHeight = 88;
 
   const rows = distributeRows(entries.slice(0, 8), TIER_ORDER.length);
   const maxPerRow = Math.max(1, ...rows.map((row) => row.length));
-  const gridWidth = labelWidth + maxPerRow * (cellSize + cellGap) + cellGap;
-  const rowHeight = cellSize + rowGap * 2;
+  const gridWidth = labelWidth + maxPerRow * (cellWidth + cellGap) + cellGap;
+  const rowHeight = avatarSize + rowGap * 2 + 16;
   const contentWidth = padding * 2 + gridWidth;
-  const canvasWidth = Math.min(contentWidth, Number(width) || contentWidth);
+  const requestedWidth = Number(width);
+  const canvasWidth = Math.min(
+    MAX_CANVAS_SIDE,
+    Math.max(contentWidth, Number.isFinite(requestedWidth) && requestedWidth > 0 ? requestedWidth : contentWidth),
+  );
   const canvasHeight =
     headerHeight + TIER_ORDER.length * rowHeight + padding * 2 + captionHeight;
 
-  const bounded = createBoundedCanvas(canvasWidth, canvasHeight, canvasWidth, canvasHeight, 240, 400);
+  const bounded = createBoundedCanvas(canvasWidth, canvasHeight, canvasWidth, canvasHeight, 320, 400);
   const { canvas } = bounded;
   width = bounded.width;
   const height = bounded.height;
@@ -1295,11 +1300,11 @@ async function generateTierlist({
   const subtitle = guildName ? `${guildName} • the people have spoken` : 'the people have spoken';
   await drawRichTextBlock(ctx, 'SERVER TIER LIST', {
     x: padding,
-    y: padding + 4,
+    y: padding + 2,
     maxWidth: width - padding * 2,
-    maxHeight: 48,
+    maxHeight: 44,
     initialSize: 40,
-    minSize: 18,
+    minSize: 24,
     fontFamily: FONT_STACK,
     weight: 'bold',
     align: 'center',
@@ -1310,11 +1315,11 @@ async function generateTierlist({
   });
   await drawRichTextBlock(ctx, subtitle, {
     x: padding,
-    y: padding + 50,
+    y: padding + 46,
     maxWidth: width - padding * 2,
-    maxHeight: 26,
-    initialSize: 20,
-    minSize: 10,
+    maxHeight: 24,
+    initialSize: 18,
+    minSize: 12,
     fontFamily: UI_FONT,
     weight: '500',
     align: 'center',
@@ -1349,13 +1354,12 @@ async function generateTierlist({
     ctx.restore();
 
     ctx.fillStyle = tierTextColor(color);
-    ctx.font = `bold 44px ${FONT_STACK}`;
+    ctx.font = `bold 52px ${FONT_STACK}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     drawText(ctx, tier, gridLeft + (labelWidth - 6) / 2, y + rowHeight / 2);
 
     const cellStartX = gridLeft + labelWidth;
-    const cellY = y + rowGap;
 
     ctx.save();
     roundRectPath(ctx, cellStartX, y, gridWidth - labelWidth, rowHeight, 10);
@@ -1367,18 +1371,26 @@ async function generateTierlist({
     ctx.restore();
 
     members.forEach((entry, cellIndex) => {
-      const x = cellStartX + cellGap + cellIndex * (cellSize + cellGap);
+      const x = cellStartX + cellGap + cellIndex * (cellWidth + cellGap);
       const img = entry.avatarUrl ? images.get(entry.avatarUrl) : null;
-      drawAvatar(ctx, img, x, cellY + (cellSize - 76) / 2, 76, entry.displayName || 'Unknown', null);
+      drawAvatar(
+        ctx,
+        img,
+        x + (cellWidth - avatarSize) / 2,
+        y + 7,
+        avatarSize,
+        entry.displayName || 'Unknown',
+        null,
+      );
 
       if (entry.displayName) {
         ctx.save();
         ctx.fillStyle = '#dbdee1';
-        ctx.font = `600 13px ${UI_FONT}`;
+        ctx.font = `600 16px ${UI_FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        const username = truncateLabelToWidth(ctx, entry.displayName, cellSize - 8);
-        drawText(ctx, username, x + cellSize / 2, y + rowHeight - 2);
+        const username = truncateLabelToWidth(ctx, entry.displayName, cellWidth - 14);
+        drawText(ctx, username, x + cellWidth / 2, y + rowHeight - 2);
         ctx.restore();
       }
     });
@@ -1391,8 +1403,8 @@ async function generateTierlist({
       y: captionTop,
       maxWidth: width - padding * 2,
       maxHeight: captionHeight - padding,
-      initialSize: 24,
-      minSize: 12,
+      initialSize: 28,
+      minSize: 16,
       step: 1,
       fontFamily: UI_FONT,
       weight: 'italic',

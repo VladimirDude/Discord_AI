@@ -163,9 +163,10 @@ test('tierlist layout scales to its grid and keeps Unicode names centered inside
     guildName: 'A very long Unicode guild name ԱԲԳΔ '.repeat(8),
   }));
 
-  assert.equal(empty.image.width, 240, 'empty list stays compact');
-  assert.equal(one.image.width, 240, 'one-member list uses one cell');
-  assert.equal(many.image.width, 342, 'eight members use a two-column grid');
+  assert.equal(empty.image.width, 348, 'empty list stays compact');
+  assert.equal(one.image.width, 348, 'one-member list uses one cell');
+  assert.equal(many.image.width, 542, 'eight members use a wider two-column grid');
+  assert.equal(many.image.height, 668, 'tierlist fits Discord preview bounds more efficiently');
 
   const titleData = empty.ctx.getImageData(0, 26, empty.image.width, 44).data;
   let titleMinX = empty.image.width;
@@ -186,7 +187,7 @@ test('tierlist layout scales to its grid and keeps Unicode names centered inside
   // only the five label strips and confirm the name stays under its avatar.
   const labelPixels = [];
   for (let row = 0; row < 5; row += 1) {
-    const y = 112 + row * 108 + 92;
+    const y = 100 + row * 92 + 72;
     const { data } = one.ctx.getImageData(0, y, one.image.width, 16);
     for (let py = 0; py < 16; py += 1) {
       for (let px = 0; px < one.image.width; px += 1) {
@@ -199,7 +200,7 @@ test('tierlist layout scales to its grid and keeps Unicode names centered inside
   }
   assert.ok(labelPixels.length > 0, 'username rendered');
   const labelCenter = (Math.min(...labelPixels) + Math.max(...labelPixels)) / 2;
-  assert.ok(Math.abs(labelCenter - 162) <= 4, `username is centered under avatar (center ${labelCenter})`);
+  assert.ok(Math.abs(labelCenter - 226) <= 4, `username is centered under avatar (center ${labelCenter})`);
 
   const footerTop = one.image.height - 28;
   const footerData = one.ctx.getImageData(0, footerTop, one.image.width, 24).data;
@@ -215,8 +216,8 @@ test('tierlist layout scales to its grid and keeps Unicode names centered inside
     }
   }
   assert.ok(footerMaxX >= footerMinX, 'footer rendered');
-  assert.ok(footerMinX >= 12 && footerMaxX <= one.image.width - 12, 'footer fits within the canvas');
-  assert.ok(Math.abs(footerMaxX - (one.image.width - 12)) <= 4, 'footer is right-aligned');
+  assert.ok(footerMinX >= 10 && footerMaxX <= one.image.width - 10, 'footer fits within the canvas');
+  assert.ok(Math.abs(footerMaxX - (one.image.width - 10)) <= 4, 'footer is right-aligned');
 });
 
 test('U+1065A renders as a real glyph in quote and vs display names', async () => {
