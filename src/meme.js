@@ -1274,11 +1274,12 @@ async function generateTierlist({
   const maxPerRow = Math.max(1, ...rows.map((row) => row.length));
   const gridWidth = labelWidth + maxPerRow * (cellSize + cellGap) + cellGap;
   const rowHeight = cellSize + rowGap * 2;
-  const canvasWidth = Math.max(width, padding * 2 + gridWidth);
+  const contentWidth = padding * 2 + gridWidth;
+  const canvasWidth = Math.min(contentWidth, Number(width) || contentWidth);
   const canvasHeight =
     headerHeight + TIER_ORDER.length * rowHeight + padding * 2 + captionHeight;
 
-  const bounded = createBoundedCanvas(canvasWidth, canvasHeight, 1000, 700, 480, 400);
+  const bounded = createBoundedCanvas(canvasWidth, canvasHeight, canvasWidth, canvasHeight, 240, 400);
   const { canvas } = bounded;
   width = bounded.width;
   const height = bounded.height;
@@ -1291,16 +1292,37 @@ async function generateTierlist({
   const gridLeft = centerX - gridWidth / 2;
   const gridTop = padding + headerHeight;
 
-  ctx.fillStyle = '#f2f3f5';
-  ctx.font = `bold 40px ${FONT_STACK}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  drawText(ctx, 'SERVER TIER LIST', centerX, padding + 34);
-
-  ctx.fillStyle = '#949ba4';
-  ctx.font = `500 20px ${UI_FONT}`;
   const subtitle = guildName ? `${guildName} • the people have spoken` : 'the people have spoken';
-  drawText(ctx, subtitle, centerX, padding + 66);
+  await drawRichTextBlock(ctx, 'SERVER TIER LIST', {
+    x: padding,
+    y: padding + 4,
+    maxWidth: width - padding * 2,
+    maxHeight: 48,
+    initialSize: 40,
+    minSize: 18,
+    fontFamily: FONT_STACK,
+    weight: 'bold',
+    align: 'center',
+    verticalAlign: 'center',
+    color: '#f2f3f5',
+    stroke: false,
+    maxLines: 1,
+  });
+  await drawRichTextBlock(ctx, subtitle, {
+    x: padding,
+    y: padding + 50,
+    maxWidth: width - padding * 2,
+    maxHeight: 26,
+    initialSize: 20,
+    minSize: 10,
+    fontFamily: UI_FONT,
+    weight: '500',
+    align: 'center',
+    verticalAlign: 'center',
+    color: '#949ba4',
+    stroke: false,
+    maxLines: 1,
+  });
 
   const images = new Map();
   const uniqueEntries = rows.flat();
@@ -1355,7 +1377,8 @@ async function generateTierlist({
         ctx.font = `600 13px ${UI_FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'bottom';
-        drawText(ctx, truncateLabel(entry.displayName, 12), x + 38, y + rowHeight - 2);
+        const username = truncateLabelToWidth(ctx, entry.displayName, cellSize - 8);
+        drawText(ctx, username, x + cellSize / 2, y + rowHeight - 2);
         ctx.restore();
       }
     });
@@ -1383,19 +1406,34 @@ async function generateTierlist({
     });
   }
 
+  const footer = 'Domain • trained on your server';
+  const footerMaxWidth = width - padding;
+  let footerSize = 16;
   ctx.fillStyle = '#5865f2';
-  ctx.font = `500 16px ${UI_FONT}`;
+  ctx.font = `500 ${footerSize}px ${UI_FONT}`;
+  while (footerSize > 10 && measureText(ctx, footer) > footerMaxWidth) {
+    footerSize -= 1;
+    ctx.font = `500 ${footerSize}px ${UI_FONT}`;
+  }
   ctx.textAlign = 'right';
   ctx.textBaseline = 'bottom';
-  drawText(ctx, 'Domain • trained on your server', width - padding / 2, height - 8);
+  drawText(ctx, footer, width - padding / 2, height - 8);
 
   return canvas.toBuffer('image/png');
 }
 
-function truncateLabel(value, max) {
-  const text = String(value || '').trim();
-  if (text.length <= max) return text;
-  return `${text.slice(0, max - 1)}…`;
+function truncateLabelToWidth(ctx, value, maxWidth) {
+  const clusters = graphemes(String(value || '').trim());
+  const source = clusters.join('');
+  if (measureText(ctx, source) <= maxWidth) return source;
+  const ellipsis = '…';
+  const ellipsisWidth = measureText(ctx, ellipsis);
+  let shortened = '';
+  for (const cluster of clusters) {
+    if (measureText(ctx, shortened + cluster) + ellipsisWidth > maxWidth) break;
+    shortened += cluster;
+  }
+  return `${shortened}${ellipsis}`;
 }
 
 module.exports = {

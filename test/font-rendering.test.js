@@ -148,6 +148,77 @@ test('drawText applies center and right alignment once across font runs and rest
   assert.equal(ctx.textAlign, 'right', 'right alignment is restored');
 });
 
+test('tierlist layout scales to its grid and keeps Unicode names centered inside cells', async () => {
+  const empty = await rasterize(await meme.generateTierlist({ entries: [], guildName: 'x'.repeat(300) }));
+  const one = await rasterize(await meme.generateTierlist({
+    entries: [{ displayName: 'MMMM', avatarUrl: null }],
+    guildName: 'Unicode Guild',
+  }));
+  const many = await rasterize(await meme.generateTierlist({
+    entries: Array.from({ length: 8 }, (_, index) => ({
+      displayName: index === 0 ? 'Long username e\u0301 👩‍🔬 𝙎' : `Member ${index}`,
+      avatarUrl: null,
+    })),
+    caption: 'A caption centered beneath the rows',
+    guildName: 'A very long Unicode guild name ԱԲԳΔ '.repeat(8),
+  }));
+
+  assert.equal(empty.image.width, 240, 'empty list stays compact');
+  assert.equal(one.image.width, 240, 'one-member list uses one cell');
+  assert.equal(many.image.width, 342, 'eight members use a two-column grid');
+
+  const titleData = empty.ctx.getImageData(0, 26, empty.image.width, 44).data;
+  let titleMinX = empty.image.width;
+  let titleMaxX = -1;
+  for (let y = 0; y < 44; y += 1) {
+    for (let x = 0; x < empty.image.width; x += 1) {
+      const offset = (y * empty.image.width + x) * 4;
+      if (titleData[offset] > 220 && titleData[offset + 1] > 220 && titleData[offset + 2] > 220) {
+        titleMinX = Math.min(titleMinX, x);
+        titleMaxX = Math.max(titleMaxX, x);
+      }
+    }
+  }
+  assert.ok(titleMaxX >= titleMinX, 'title rendered');
+  assert.ok(Math.abs((titleMinX + titleMaxX) / 2 - empty.image.width / 2) <= 2, 'title is centered on the canvas');
+
+  // User labels use #dbdee1; the placeholder avatar initials are white. Scan
+  // only the five label strips and confirm the name stays under its avatar.
+  const labelPixels = [];
+  for (let row = 0; row < 5; row += 1) {
+    const y = 112 + row * 108 + 92;
+    const { data } = one.ctx.getImageData(0, y, one.image.width, 16);
+    for (let py = 0; py < 16; py += 1) {
+      for (let px = 0; px < one.image.width; px += 1) {
+        const offset = (py * one.image.width + px) * 4;
+        if (data[offset] > 205 && data[offset] < 230 && data[offset + 1] > 205 && data[offset + 1] < 235 && data[offset + 2] > 205 && data[offset + 2] < 235) {
+          labelPixels.push(px);
+        }
+      }
+    }
+  }
+  assert.ok(labelPixels.length > 0, 'username rendered');
+  const labelCenter = (Math.min(...labelPixels) + Math.max(...labelPixels)) / 2;
+  assert.ok(Math.abs(labelCenter - 162) <= 4, `username is centered under avatar (center ${labelCenter})`);
+
+  const footerTop = one.image.height - 28;
+  const footerData = one.ctx.getImageData(0, footerTop, one.image.width, 24).data;
+  let footerMinX = one.image.width;
+  let footerMaxX = -1;
+  for (let y = 0; y < 24; y += 1) {
+    for (let x = 0; x < one.image.width; x += 1) {
+      const offset = (y * one.image.width + x) * 4;
+      if (footerData[offset] < 150 && footerData[offset + 1] < 170 && footerData[offset + 2] > 150) {
+        footerMinX = Math.min(footerMinX, x);
+        footerMaxX = Math.max(footerMaxX, x);
+      }
+    }
+  }
+  assert.ok(footerMaxX >= footerMinX, 'footer rendered');
+  assert.ok(footerMinX >= 12 && footerMaxX <= one.image.width - 12, 'footer fits within the canvas');
+  assert.ok(Math.abs(footerMaxX - (one.image.width - 12)) <= 4, 'footer is right-aligned');
+});
+
 test('U+1065A renders as a real glyph in quote and vs display names', async () => {
   const linearA = String.fromCodePoint(0x1065a);
   const fallbackMarker = '[U+1065A]';
