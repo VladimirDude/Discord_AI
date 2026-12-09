@@ -10,7 +10,7 @@
 ![SQLite](https://img.shields.io/badge/SQLite-Storage-9370DB?style=for-the-badge&logo=sqlite&logoColor=white)
 ![Canvas](https://img.shields.io/badge/Canvas-Native_Rendering-5865F2?style=for-the-badge)
 
-![Commands](https://img.shields.io/badge/Commands-24-9370DB?style=flat-square)
+![Commands](https://img.shields.io/badge/Commands-28-9370DB?style=flat-square)
 ![Model](https://img.shields.io/badge/Model-Order--2_Markov-9370DB?style=flat-square)
 ![Hosting](https://img.shields.io/badge/Hosting-Self--hosted-9370DB?style=flat-square)
 
@@ -109,7 +109,7 @@ And youre done, try running `/generate`, `/meme`
 
 ## commands
 
-> all 24 slash commands have `d.` prefix counterparts.
+> all 28 slash commands have `d.` prefix counterparts.
 > member commands require an authorized channel. 
 
 ### text and creativity
@@ -119,6 +119,7 @@ And youre done, try running `/generate`, `/meme`
 | `/generate [seed] [begin]` | generate text with an optional seed word or opening phrase. |
 | `/event <emotion> [begin]` | generate a mood based message. |
 | `/song [seed]` | generate a four-line verse using an AABB rhyme scheme. |
+| `/story [seed]` | generate a three-paragraph chaotic server lore story. |
 | `/context` | use recent channel conversation to guide a generated reply. |
 | `/impersonate <user> [seed]` | generate a synthetic message based on a member's learned vocabulary. |
 | `/roast <user>` | generate a humorous one-liner directed at a member. |
@@ -136,6 +137,7 @@ And youre done, try running `/generate`, `/meme`
 | `/vs <user1> <user2>` | render a fictional four message argument between two members. |
 | `/comic` | generate a two panel comic as a png. |
 | `/wrapped` | render a server brain leaderboard card. |
+| `/tierlist` | render a TierMaker-style tier list of active server members. |
 | `/gif [seed]` | send a learned gif with a generated caption. |
 
 ### games and utilities
@@ -143,6 +145,7 @@ And youre done, try running `/generate`, `/meme`
 | command | description |
 | :--- | :--- |
 | `/guesswho` | guess who authored a learned quote in a 45 seconds. |
+| `/chain` | start a multiplayer finish-the-sentence relay game. |
 | `/poll` | create a native discord poll with two generated answers and a 24 hour duration. |
 | `/stats` | view vocabulary, learned content, authorized channels and probabilities. |
 | `/help` | self explanatory |
@@ -156,6 +159,10 @@ And youre done, try running `/generate`, `/meme`
 | `/chance <percent>` | set random reply probability (0–25%; default: 3%). |
 | `/reactchance <percent>` | set random reaction probability (0–50%; default: 3%). |
 | `/chaos <percent>` | set synthetic burst chance (0–10%; default: off). Admin only; bursts run only in `/learn`-authorized channels. |
+| `/filter add <pattern>` | add a case-insensitive regex blocklist filter. Admin only. |
+| `/filter remove <id>` | remove a filter by ID. Admin only. |
+| `/filter list` | list active filters. Admin only. |
+| `/filter clear` | remove all filters for this server. Admin only. |
 | `/wipe` | delete learned server content while retaining authorized channels and settings. |
 
 ## atlas automatic deployment
@@ -218,9 +225,16 @@ d.generate when the
 d.generate seed:linux
 d.event confused
 d.song linux
+d.story linux
+d.chain
 d.meme
 d.guesswho
 d.wrapped
+d.tierlist
+d.filter add spoiler
+d.filter list
+d.filter remove 1
+d.filter clear
 d.8ball are we cooked?
 d.learn 2500
 d.chance 5
