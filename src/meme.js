@@ -1212,6 +1212,230 @@ async function generateWrapped({
   return canvas.toBuffer('image/png');
 }
 
+const TIER_COLORS = {
+  S: '#FF7F7F',
+  A: '#FFBF7F',
+  B: '#FFDF7F',
+  C: '#FFFF7F',
+  F: '#7FFF7F',
+};
+const TIER_ORDER = ['S', 'A', 'B', 'C', 'F'];
+const TIER_BG = '#1A1A1E';
+
+function parseHexColor(hex) {
+  const value = hex.replace('#', '');
+  return {
+    r: parseInt(value.slice(0, 2), 16),
+    g: parseInt(value.slice(2, 4), 16),
+    b: parseInt(value.slice(4, 6), 16),
+  };
+}
+
+function tierTextColor(hex) {
+  const { r, g, b } = parseHexColor(hex);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.55 ? '#1A1A1E' : '#ffffff';
+}
+
+function distributeRows(entries, rowCount) {
+  const rows = Array.from({ length: rowCount }, () => []);
+  const shuffled = shuffleEntries([...entries]);
+  let index = 0;
+  for (const entry of shuffled) {
+    rows[index % rowCount].push(entry);
+    index += 1;
+  }
+  return rows;
+}
+
+function shuffleEntries(list) {
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const swap = Math.floor(Math.random() * (i + 1));
+    [list[i], list[swap]] = [list[swap], list[i]];
+  }
+  return list;
+}
+
+async function generateTierlist({
+  entries = [],
+  caption = '',
+  guildName = '',
+  width = 1000,
+} = {}) {
+  const labelWidth = 84;
+  const rowGap = 6;
+  const cellSize = 96;
+  const cellGap = 6;
+  const padding = 24;
+  const headerHeight = 88;
+  const captionHeight = 96;
+
+  const rows = distributeRows(entries.slice(0, 8), TIER_ORDER.length);
+  const maxPerRow = Math.max(1, ...rows.map((row) => row.length));
+  const gridWidth = labelWidth + maxPerRow * (cellSize + cellGap) + cellGap;
+  const rowHeight = cellSize + rowGap * 2;
+  const contentWidth = padding * 2 + gridWidth;
+  const canvasWidth = Math.min(contentWidth, Number(width) || contentWidth);
+  const canvasHeight =
+    headerHeight + TIER_ORDER.length * rowHeight + padding * 2 + captionHeight;
+
+  const bounded = createBoundedCanvas(canvasWidth, canvasHeight, canvasWidth, canvasHeight, 240, 400);
+  const { canvas } = bounded;
+  width = bounded.width;
+  const height = bounded.height;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = TIER_BG;
+  ctx.fillRect(0, 0, width, height);
+
+  const centerX = width / 2;
+  const gridLeft = centerX - gridWidth / 2;
+  const gridTop = padding + headerHeight;
+
+  const subtitle = guildName ? `${guildName} • the people have spoken` : 'the people have spoken';
+  await drawRichTextBlock(ctx, 'SERVER TIER LIST', {
+    x: padding,
+    y: padding + 4,
+    maxWidth: width - padding * 2,
+    maxHeight: 48,
+    initialSize: 40,
+    minSize: 18,
+    fontFamily: FONT_STACK,
+    weight: 'bold',
+    align: 'center',
+    verticalAlign: 'center',
+    color: '#f2f3f5',
+    stroke: false,
+    maxLines: 1,
+  });
+  await drawRichTextBlock(ctx, subtitle, {
+    x: padding,
+    y: padding + 50,
+    maxWidth: width - padding * 2,
+    maxHeight: 26,
+    initialSize: 20,
+    minSize: 10,
+    fontFamily: UI_FONT,
+    weight: '500',
+    align: 'center',
+    verticalAlign: 'center',
+    color: '#949ba4',
+    stroke: false,
+    maxLines: 1,
+  });
+
+  const images = new Map();
+  const uniqueEntries = rows.flat();
+  await Promise.all(
+    uniqueEntries.map(async (entry) => {
+      if (!entry || !entry.avatarUrl) return;
+      try {
+        images.set(entry.avatarUrl, await fetchImage(entry.avatarUrl));
+      } catch {
+        /* avatar fetch failures fall back to initials */
+      }
+    }),
+  );
+
+  TIER_ORDER.forEach((tier, rowIndex) => {
+    const color = TIER_COLORS[tier];
+    const y = gridTop + rowIndex * rowHeight;
+    const members = rows[rowIndex];
+
+    ctx.save();
+    roundRectPath(ctx, gridLeft, y, labelWidth - 6, rowHeight, 10);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = tierTextColor(color);
+    ctx.font = `bold 44px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    drawText(ctx, tier, gridLeft + (labelWidth - 6) / 2, y + rowHeight / 2);
+
+    const cellStartX = gridLeft + labelWidth;
+    const cellY = y + rowGap;
+
+    ctx.save();
+    roundRectPath(ctx, cellStartX, y, gridWidth - labelWidth, rowHeight, 10);
+    ctx.fillStyle = 'rgba(255,255,255,0.04)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
+    members.forEach((entry, cellIndex) => {
+      const x = cellStartX + cellGap + cellIndex * (cellSize + cellGap);
+      const img = entry.avatarUrl ? images.get(entry.avatarUrl) : null;
+      drawAvatar(ctx, img, x, cellY + (cellSize - 76) / 2, 76, entry.displayName || 'Unknown', null);
+
+      if (entry.displayName) {
+        ctx.save();
+        ctx.fillStyle = '#dbdee1';
+        ctx.font = `600 13px ${UI_FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const username = truncateLabelToWidth(ctx, entry.displayName, cellSize - 8);
+        drawText(ctx, username, x + cellSize / 2, y + rowHeight - 2);
+        ctx.restore();
+      }
+    });
+  });
+
+  if (caption && caption.trim()) {
+    const captionTop = gridTop + TIER_ORDER.length * rowHeight + padding;
+    await drawRichTextBlock(ctx, `\u201C${String(caption).trim()}\u201D`, {
+      x: padding,
+      y: captionTop,
+      maxWidth: width - padding * 2,
+      maxHeight: captionHeight - padding,
+      initialSize: 24,
+      minSize: 12,
+      step: 1,
+      fontFamily: UI_FONT,
+      weight: 'italic',
+      lineHeightFactor: 1.3,
+      color: '#dbdee1',
+      align: 'center',
+      verticalAlign: 'top',
+      stroke: false,
+      maxLines: 3,
+      overflow: 'expand',
+    });
+  }
+
+  const footer = 'Domain • trained on your server';
+  const footerMaxWidth = width - padding;
+  let footerSize = 16;
+  ctx.fillStyle = '#5865f2';
+  ctx.font = `500 ${footerSize}px ${UI_FONT}`;
+  while (footerSize > 10 && measureText(ctx, footer) > footerMaxWidth) {
+    footerSize -= 1;
+    ctx.font = `500 ${footerSize}px ${UI_FONT}`;
+  }
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'bottom';
+  drawText(ctx, footer, width - padding / 2, height - 8);
+
+  return canvas.toBuffer('image/png');
+}
+
+function truncateLabelToWidth(ctx, value, maxWidth) {
+  const clusters = graphemes(String(value || '').trim());
+  const source = clusters.join('');
+  if (measureText(ctx, source) <= maxWidth) return source;
+  const ellipsis = '…';
+  const ellipsisWidth = measureText(ctx, ellipsis);
+  let shortened = '';
+  for (const cluster of clusters) {
+    if (measureText(ctx, shortened + cluster) + ellipsisWidth > maxWidth) break;
+    shortened += cluster;
+  }
+  return `${shortened}${ellipsis}`;
+}
+
 module.exports = {
   generateMeme,
   generateQuoteCard,
@@ -1219,4 +1443,5 @@ module.exports = {
   generateChatScreenshot,
   generateComic,
   generateWrapped,
+  generateTierlist,
 };

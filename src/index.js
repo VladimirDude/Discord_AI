@@ -107,6 +107,51 @@ const commands = [
     .setDescription('Render a Server Brain Wrapped leaderboard card'),
 
   new SlashCommandBuilder()
+    .setName('tierlist')
+    .setDescription('Render a TierMaker-style tier list of active server members'),
+
+  new SlashCommandBuilder()
+    .setName('story')
+    .setDescription('Generate a 3-paragraph chaotic server lore story')
+    .addStringOption((option) =>
+      option.setName('seed').setDescription('Optional word to seed the story').setRequired(false),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('chain')
+    .setDescription('Start a multiplayer finish-the-sentence relay game'),
+
+  new SlashCommandBuilder()
+    .setName('filter')
+    .setDescription('Manage the guild regex blocklist (Admin only)')
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
+    .addSubcommand((sub) =>
+      sub
+        .setName('add')
+        .setDescription('Block learning and generation matching a regex pattern')
+        .addStringOption((option) =>
+          option
+            .setName('pattern')
+            .setDescription('Case-insensitive regex pattern to block')
+            .setRequired(true),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub
+        .setName('remove')
+        .setDescription('Delete a filter by its ID')
+        .addIntegerOption((option) =>
+          option.setName('id').setDescription('Filter ID to remove').setRequired(true).setMinValue(1),
+        ),
+    )
+    .addSubcommand((sub) =>
+      sub.setName('list').setDescription('List all active regex filters with their IDs'),
+    )
+    .addSubcommand((sub) =>
+      sub.setName('clear').setDescription('Remove all filters for this server'),
+    ),
+
+  new SlashCommandBuilder()
     .setName('impersonate')
     .setDescription("Send one message generated in a user's style")
     .addUserOption((option) =>
@@ -282,6 +327,7 @@ function wrapInteraction(interaction) {
       getUser: (name, required) => interaction.options.getUser(name, required),
       getString: (name) => interaction.options.getString(name),
       getInteger: (name, required) => interaction.options.getInteger(name, required),
+      getSubcommand: (required = true) => interaction.options.getSubcommand(required),
     },
     reply: (payload) => interaction.reply(payload),
     deferReply: (options) => interaction.deferReply(options),
@@ -305,6 +351,13 @@ function createPrefixContext(message, args) {
     getInteger() {
       const match = args.join(' ').match(/-?\d+/);
       return match ? Number(match[0]) : null;
+    },
+    getSubcommand(required = true) {
+      if (cleanArgs.length === 0) {
+        if (required) throw new Error('Subcommand required');
+        return null;
+      }
+      return cleanArgs[0].toLowerCase();
     },
   };
 
@@ -922,6 +975,341 @@ async function handleWrapped(ctx) {
   await ctx.editReply({ files: [attachment] });
 }
 
+const CHAIN_REPLIES_MS = 25_000;
+const CHAIN_VOTE_MS = 10_000;
+
+async function resolveActiveMembers(guild, limit) {
+  const active = brain.getActiveAuthors(guild.id, 15, 500);
+  const entries = [];
+  const seen = new Set();
+  for (const entry of active) {
+    const key = String(entry.authorId);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const member = await resolveMember(guild, entry.authorId);
+    if (!member || member.user.bot) continue;
+    entries.push(member);
+    if (entries.length >= limit) break;
+  }
+  return entries;
+}
+
+async function handleTierlist(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const members = await resolveActiveMembers(ctx.guild, 8);
+  if (members.length === 0) {
+    return ctx.editReply(
+      'I have not learned enough from this server yet. An admin should run `/learn`.',
+    );
+  }
+
+  const entries = [];
+  for (const member of members) {
+    entries.push({
+      displayName: memberDisplayName(member),
+      avatarUrl: member.user.displayAvatarURL({ size: 256, extension: 'png', forceStatic: true }),
+    });
+  }
+
+  const verdict =
+    brain.generateText(ctx.guildId) ||
+    brain.generateForUser(ctx.guildId, members[0].id) ||
+    'the tiers have been spoken and nobody can argue with them';
+
+  const buffer = await meme.generateTierlist({
+    entries,
+    caption: verdict,
+    guildName: ctx.guild.name,
+  });
+
+  const attachment = new AttachmentBuilder(buffer, { name: 'tierlist.png' });
+  await ctx.editReply({ files: [attachment] });
+}
+
+async function handleStory(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  const seed = ctx.options.getString('seed') || undefined;
+  const members = await resolveActiveMembers(ctx.guild, 100);
+  if (members.length === 0) {
+    return ctx.editReply(
+      'I have not learned enough from this server yet. An admin should run `/learn`.',
+    );
+  }
+
+  const story = brain.generateStory(ctx.guildId, members, seed);
+  await ctx.editReply(
+    story || 'The brain could not spin a story from this server yet. An admin should run `/learn`.',
+  );
+}
+
+function pickChainWinner(submissions) {
+  const scored = [...submissions].map((message) => {
+    const content = message.content.trim();
+    let score = content.length;
+    if (/!|\?|lol|lmao|💀|😭|🔥/i.test(content)) score += 10;
+    if (content.split(/\s+/).length >= 4) score += 5;
+    return { message, score };
+  });
+  scored.sort((a, b) => b.score - a.score || Math.random() - 0.5);
+  return scored[0].message;
+}
+
+async function collectChainSubmissions(channel, guildId, durationMs) {
+  const collector = channel.createMessageCollector({
+    filter: (message) => message.author && !message.author.bot && message.content && message.content.trim(),
+    time: durationMs,
+    errors: ['time'],
+  });
+
+  const submissions = [];
+  collector.on('collect', (message) => submissions.push(message));
+
+  await new Promise((resolve) => collector.once('end', resolve));
+  return submissions.filter((message) => !brain.matchesFilter(guildId, message.content));
+}
+
+async function runChainVote(channel, submissions) {
+  const voteMessages = [];
+  for (const message of submissions.slice(0, 6)) {
+    try {
+      const voteMsg = await channel.send({
+        content: `${truncate(message.content, 190)}\n— <@${message.author.id}> • react 🔥 to vote`,
+        allowedMentions: { parse: [] },
+      });
+      voteMessages.push({ message, voteMsg });
+    } catch {
+      /* ignore vote message failures */
+    }
+  }
+  if (voteMessages.length === 0) return null;
+
+  const votes = new Map(voteMessages.map(({ message }) => [message.id, 0]));
+  const collectors = voteMessages.map(({ voteMsg }) => {
+    const collector = voteMsg.createReactionCollector({
+      filter: (reaction, user) => reaction.emoji.name === '🔥' && !user.bot,
+      time: CHAIN_VOTE_MS,
+      errors: ['time'],
+    });
+    collector.on('collect', (reaction) => {
+      const entry = voteMessages.find(({ voteMsg: msg }) => msg.id === reaction.message.id);
+      if (entry) votes.set(entry.message.id, (votes.get(entry.message.id) || 0) + 1);
+    });
+    return collector;
+  });
+
+  for (const { voteMsg } of voteMessages) {
+    try {
+      await voteMsg.react('🔥');
+    } catch {
+      /* ignore reaction failures */
+    }
+  }
+
+  await Promise.all(
+    collectors.map((collector) => new Promise((resolve) => collector.once('end', resolve))),
+  );
+
+  for (const { voteMsg } of voteMessages) {
+    try {
+      await voteMsg.delete();
+    } catch {
+      /* ignore cleanup failures */
+    }
+  }
+
+  let winner = null;
+  let best = 0;
+  for (const [messageId, count] of votes) {
+    if (count > best) {
+      best = count;
+      winner = messageId;
+    }
+  }
+  if (!winner) return null;
+  return submissions.find((message) => message.id === winner) || null;
+}
+
+async function handleChain(ctx) {
+  if (!isChannelAllowed(ctx)) {
+    return ctx.reply({
+      content: 'This channel is not authorized. An administrator must run `/learn` here first.',
+      ephemeral: true,
+    });
+  }
+
+  await ctx.deferReply();
+
+  let starter = null;
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const candidate = brain.generateText(ctx.guildId);
+    if (!candidate) break;
+    const words = candidate.split(/\s+/).filter(Boolean);
+    if (words.length < 4 || words.length > 8) continue;
+    if (brain.matchesFilter(ctx.guildId, candidate)) continue;
+    starter = candidate.replace(/[.,!?;:]+$/, '').trim();
+    break;
+  }
+  if (!starter) {
+    return ctx.editReply(
+      'I have not learned enough from this server yet. An admin should run `/learn`.',
+    );
+  }
+
+  const embed = new EmbedBuilder()
+    .setTitle('Finish the sentence')
+    .setColor(0x5865f2)
+    .setDescription(`> **${starter}...**`)
+    .setFooter({ text: 'Reply in this channel with your funniest ending • 25 seconds' });
+
+  const gameMessage = await ctx.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+
+  const submissions = await collectChainSubmissions(ctx.channel, ctx.guildId, CHAIN_REPLIES_MS);
+
+  if (submissions.length === 0) {
+    return gameMessage.edit({
+      content: `Nobody finished the sentence. The full chaos version: **${starter}...**`,
+      embeds: [],
+      components: [],
+    });
+  }
+
+  const uniqueAuthors = new Set(submissions.map((message) => message.author.id));
+  let winner = null;
+
+  if (uniqueAuthors.size >= 2) {
+    winner = await runChainVote(ctx.channel, submissions);
+  }
+
+  if (!winner) winner = pickChainWinner(submissions);
+
+  const ending = truncate(winner.content, 200);
+  await gameMessage.edit({
+    content: `**${starter} ${ending}** — by <@${winner.author.id}>`,
+    embeds: [],
+    components: [],
+    allowedMentions: { users: [winner.author.id], repliedUser: false },
+  });
+}
+
+async function handleFilter(ctx) {
+  if (!isAdmin(ctx)) {
+    return ctx.reply({
+      content: 'Only server administrators can use `/filter`.',
+      ephemeral: true,
+    });
+  }
+
+  let subcommand = null;
+  let prefixArgs = [];
+
+  if (ctx.isPrefix) {
+    const raw = ctx.options.getString() || '';
+    const [first = '', ...rest] = raw.split(/\s+/).filter(Boolean);
+    const known = ['add', 'remove', 'list', 'clear'];
+    if (known.includes(first.toLowerCase())) {
+      subcommand = first.toLowerCase();
+      prefixArgs = rest;
+    }
+  } else {
+    try {
+      subcommand = ctx.options.getSubcommand(false);
+    } catch {
+      subcommand = null;
+    }
+  }
+
+  if (!subcommand) {
+    return ctx.reply({
+      content: 'Usage: `/filter add|remove|list|clear` or `d.filter <subcommand>`.',
+      ephemeral: true,
+    });
+  }
+
+  if (subcommand === 'add') {
+    const pattern = ctx.isPrefix
+      ? prefixArgs.join(' ') || null
+      : ctx.options.getString('pattern', true);
+    if (!pattern) {
+      return ctx.reply({ content: 'Usage: `/filter add <pattern>`.', ephemeral: true });
+    }
+    const check = brain.validateFilterPattern(pattern);
+    if (!check.ok) {
+      return ctx.reply({ content: check.error, ephemeral: true });
+    }
+    brain.addFilter(ctx.guildId, check.pattern);
+    const filters = brain.listFilters(ctx.guildId);
+    const latest = filters[filters.length - 1];
+    return ctx.reply({
+      content: `Added filter${latest ? ` #${latest.id}` : ''} — messages and generation matching \`${check.pattern}\` are now blocked.`,
+      ephemeral: true,
+    });
+  }
+
+  if (subcommand === 'remove') {
+    let filterId = null;
+    if (ctx.isPrefix) {
+      const parsed = Number(prefixArgs[0]);
+      if (Number.isInteger(parsed) && parsed > 0) filterId = parsed;
+    } else {
+      filterId = ctx.options.getInteger('id', true);
+    }
+    if (!filterId) {
+      return ctx.reply({ content: 'Usage: `/filter remove <id>`.', ephemeral: true });
+    }
+    const removed = brain.removeFilter(ctx.guildId, filterId);
+    return ctx.reply({
+      content: removed ? `Removed filter #${filterId}.` : `No filter with ID ${filterId} found.`,
+      ephemeral: true,
+    });
+  }
+
+  if (subcommand === 'list') {
+    const filters = brain.listFilters(ctx.guildId);
+    if (filters.length === 0) {
+      return ctx.reply({
+        content: 'No filters are active for this server. Add one with `/filter add <pattern>`.',
+        ephemeral: true,
+      });
+    }
+    const lines = filters.map((filter) => `#${filter.id}: \`${truncate(filter.pattern, 100)}\``);
+    return ctx.reply({
+      content: `**Active regex filters (${filters.length}):**\n${lines.join('\n')}`.slice(0, 2000),
+      ephemeral: true,
+    });
+  }
+
+  if (subcommand === 'clear') {
+    const removed = brain.clearFilters(ctx.guildId);
+    return ctx.reply({
+      content: removed
+        ? `Cleared all ${removed} filter(s) for this server.`
+        : 'No filters to clear for this server.',
+      ephemeral: true,
+    });
+  }
+
+  return ctx.reply({
+    content: 'Usage: `/filter add|remove|list|clear`.',
+    ephemeral: true,
+  });
+}
+
 async function handleMeme(ctx) {
   if (!isChannelAllowed(ctx)) {
     return ctx.reply({
@@ -1364,9 +1752,12 @@ async function handleHelp(ctx) {
   const creativeCommands = [
     '`/event <emotion> [begin]` / `d.event <emotion>` — angry, sad, hyped, confused, or toxic',
     '`/song [seed]` / `d.song [seed]` — 4-line AABB rhyming server verse',
+    '`/story [seed]` / `d.story [seed]` — 3-paragraph chaotic server lore story',
     '`/guesswho` / `d.guesswho` — first-to-guess quote game with buttons',
+    '`/chain` / `d.chain` — finish-the-sentence relay game',
     '`/context` / `d.context` — scan the channel, chaotic on-topic reply',
     '`/comic` / `d.comic` — 2-panel server comic PNG',
+    '`/tierlist` / `d.tierlist` — TierMaker-style member tier list PNG',
     '`/wrapped` / `d.wrapped` — Server Brain Wrapped leaderboard card',
   ].join('\n');
 
@@ -1376,6 +1767,10 @@ async function handleHelp(ctx) {
     '`/chance <percent>` / `d.chance 5` — random reply chance (0-25%)',
     '`/reactchance <percent>` / `d.reactchance 10` — random reaction chance (0-50%)',
     '`/chaos <percent>` / `d.chaos [0-10]` — synthetic message burst chance (0 disables)',
+    '`/filter add <pattern>` / `d.filter add <pattern>` — block regex-matching messages & generation',
+    '`/filter remove <id>` / `d.filter remove <id>` — delete a filter by ID',
+    '`/filter list` / `d.filter list` — list active filters',
+    '`/filter clear` / `d.filter clear` — remove all filters for this server',
     '`/wipe` / `d.wipe` — erase learned messages, media, GIFs, emojis',
   ].join('\n');
 
@@ -1407,6 +1802,9 @@ const COMMAND_HANDLERS = {
   generate: handleGenerate,
   event: handleEvent,
   song: handleSong,
+  story: handleStory,
+  tierlist: handleTierlist,
+  chain: handleChain,
   guesswho: handleGuessWho,
   context: handleContext,
   comic: handleComic,
@@ -1425,10 +1823,19 @@ const COMMAND_HANDLERS = {
   chance: handleChance,
   reactchance: handleReactChance,
   chaos: handleChaos,
+  filter: handleFilter,
   wipe: handleWipe,
 };
 
-const ADMIN_COMMANDS = new Set(['learn', 'unlearn', 'chance', 'reactchance', 'chaos', 'wipe']);
+const ADMIN_COMMANDS = new Set([
+  'learn',
+  'unlearn',
+  'chance',
+  'reactchance',
+  'chaos',
+  'filter',
+  'wipe',
+]);
 const VALID_PREFIX_COMMANDS = new Set(Object.keys(COMMAND_HANDLERS));
 
 async function handleUnknownPrefix(ctx, command) {

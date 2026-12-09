@@ -209,6 +209,13 @@ db.exec(`
     reply_chance REAL NOT NULL DEFAULT 3,
     updated_at INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS filters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
 `);
 
 const settingsColumns = db.prepare('PRAGMA table_info(settings)').all();
@@ -234,6 +241,7 @@ db.exec(`
   CREATE UNIQUE INDEX IF NOT EXISTS idx_gifs_unique
     ON gifs (guild_id, channel_id, url);
   CREATE INDEX IF NOT EXISTS idx_emojis_guild ON emojis (guild_id);
+  CREATE INDEX IF NOT EXISTS idx_filters_guild ON filters (guild_id);
 `);
 
 const stmt = {
@@ -306,11 +314,67 @@ const stmt = {
     VALUES (?, ${DEFAULT_REACT_CHANCE}, ?, ?)
     ON CONFLICT(guild_id) DO UPDATE SET chaos_chance = excluded.chaos_chance, updated_at = excluded.updated_at
   `),
+  insertFilter: db.prepare(
+    'INSERT INTO filters (guild_id, pattern, created_at) VALUES (?, ?, ?)',
+  ),
+  selectFilters: db.prepare(
+    'SELECT id, pattern FROM filters WHERE guild_id = ? ORDER BY id ASC',
+  ),
+  deleteFilter: db.prepare('DELETE FROM filters WHERE guild_id = ? AND id = ?'),
+  clearFilters: db.prepare('DELETE FROM filters WHERE guild_id = ?'),
 };
 
 const modelCache = new Map();
 const dirtyGuilds = new Set();
 const recentOutputs = new Map();
+const filterCache = new Map();
+
+function getGuildFilters(guildId) {
+  const id = String(guildId);
+  let cached = filterCache.get(id);
+  if (!cached) {
+    cached = {
+      patterns: stmt.selectFilters.all(id).map((row) => row.pattern),
+      regexes: [],
+    };
+    for (const pattern of cached.patterns) {
+      try {
+        cached.regexes.push(new RegExp(pattern, 'i'));
+      } catch {
+        /* skip invalid stored patterns */
+      }
+    }
+    filterCache.set(id, cached);
+  }
+  return cached;
+}
+
+function invalidateFilterCache(guildId) {
+  filterCache.delete(String(guildId));
+}
+
+function matchesFilter(guildId, text) {
+  const value = String(text ?? '');
+  if (!value.trim()) return false;
+  const { regexes } = getGuildFilters(guildId);
+  return regexes.some((regex) => {
+    regex.lastIndex = 0;
+    try {
+      return regex.test(value);
+    } catch {
+      return false;
+    }
+  });
+}
+
+function generateClean(guildId, generate) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const text = generate();
+    if (!text) continue;
+    if (!matchesFilter(guildId, text)) return text;
+  }
+  return null;
+}
 
 function normalizeWhitespace(text) {
   return String(text).replace(/\s+/g, ' ').trim();
@@ -631,18 +695,19 @@ function generateText(guildId, seedWord, beginPhrase) {
   const model = getModel(id);
   if (!model || model.transitions.size === 0) return null;
 
-  for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
-    const words = generateOnce(model, seedWord, beginPhrase);
-    if (!words || words.length === 0) continue;
-    const text = styleOutput(words);
-    if (!text) continue;
-    if (!beginPhrase && isVerbatim(model, text)) continue;
-    if (isRecent(id, text)) continue;
-    rememberOutput(id, text);
-    return text;
-  }
-
-  return null;
+  return generateClean(id, () => {
+    for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
+      const words = generateOnce(model, seedWord, beginPhrase);
+      if (!words || words.length === 0) continue;
+      const text = styleOutput(words);
+      if (!text) continue;
+      if (!beginPhrase && isVerbatim(model, text)) continue;
+      if (isRecent(id, text)) continue;
+      rememberOutput(id, text);
+      return text;
+    }
+    return null;
+  });
 }
 
 function generateForUser(guildId, authorId, seedWord, beginPhrase) {
@@ -660,17 +725,18 @@ function generateForUser(guildId, authorId, seedWord, beginPhrase) {
   const model = buildModelFromRows(rows);
   if (!model || model.transitions.size === 0) return null;
 
-  for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
-    const words = generateOnce(model, seedWord, beginPhrase);
-    if (!words || words.length === 0) continue;
-    const text = styleOutput(words);
-    if (!text) continue;
-    if (!beginPhrase && isVerbatim(model, text)) continue;
-    if (isRecent(id, text)) continue;
-    return text;
-  }
-
-  return null;
+  return generateClean(id, () => {
+    for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
+      const words = generateOnce(model, seedWord, beginPhrase);
+      if (!words || words.length === 0) continue;
+      const text = styleOutput(words);
+      if (!text) continue;
+      if (!beginPhrase && isVerbatim(model, text)) continue;
+      if (isRecent(id, text)) continue;
+      return text;
+    }
+    return null;
+  });
 }
 
 function escapeRegExp(value) {
@@ -749,22 +815,26 @@ function generateEventText(guildId, emotion, beginPhrase) {
   const model = buildModelFromRows(sourceRows);
 
   if (model && model.transitions.size > 0) {
-    for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
-      const words = generateOnce(model, seedWord, beginPhrase);
-      if (!words || words.length === 0) continue;
-      const text = styleOutput(words);
-      if (!text) continue;
-      if (!beginPhrase && isVerbatim(model, text)) continue;
-      if (isRecent(id, text)) continue;
-      rememberOutput(id, text);
-      return applyEmotionDelivery(text, raw);
-    }
+    const text = generateClean(id, () => {
+      for (let attempt = 0; attempt < ANTI_VERBATIM_ATTEMPTS; attempt += 1) {
+        const words = generateOnce(model, seedWord, beginPhrase);
+        if (!words || words.length === 0) continue;
+        const styled = styleOutput(words);
+        if (!styled) continue;
+        if (!beginPhrase && isVerbatim(model, styled)) continue;
+        if (isRecent(id, styled)) continue;
+        rememberOutput(id, styled);
+        return styled;
+      }
+      return null;
+    });
+    if (text) return applyEmotionDelivery(text, raw);
   }
 
   const fallback = sourceRows.find((row) => row.content && row.content.trim());
   if (fallback) {
     const text = normalizeWhitespace(stripNoise(fallback.content)).slice(0, 280).trim();
-    if (text) return applyEmotionDelivery(text, raw);
+    if (text && !matchesFilter(id, text)) return applyEmotionDelivery(text, raw);
   }
 
   const base =
@@ -772,7 +842,7 @@ function generateEventText(guildId, emotion, beginPhrase) {
     generateText(id) ||
     'the server has no words left for this feeling';
 
-  return applyEmotionDelivery(base, raw);
+  return matchesFilter(id, base) ? null : applyEmotionDelivery(base, raw);
 }
 
 function rhymeKey(word) {
@@ -886,14 +956,17 @@ function generateSong(guildId, seed) {
     pairA = [...pair];
   }
 
-  const lines = [
+  const lines = () => [
     buildSongLine(model, pairA[0], seedWord || null),
     buildSongLine(model, pairA[1], seedWord || null),
     buildSongLine(model, pairB[0], null),
     buildSongLine(model, pairB[1], null),
   ];
 
-  return lines.join('\n');
+  return generateClean(id, () => {
+    const song = lines().join('\n');
+    return matchesFilter(id, song) ? null : song;
+  });
 }
 
 function extractTopicKeywords(input, limit = 3) {
@@ -953,6 +1026,7 @@ function getTopEmojis(guildId, limit = 8) {
 
 function learnMessage(guildId, channelId, authorId, content, createdAt = Date.now(), messageId = null) {
   const id = String(guildId);
+  if (matchesFilter(id, content)) return false;
   const emojis = extractEmojis(content);
   for (const emoji of emojis) stmt.insertEmoji.run(id, emoji, Date.now());
 
@@ -1231,6 +1305,104 @@ function getStats(guildId) {
     chaosChance: getChaosChance(guildId),
   };
 }
+
+const STORY_OPENERS = ['Long ago,', 'One fateful night,', 'In the ancient archives of this server,'];
+const STORY_TRANSITIONS = ['Meanwhile,', 'Suddenly,', 'But then,', 'Later that day,', 'Meanwhile, across the channels,'];
+const STORY_CLOSERS = ['In the end,', 'Eventually,', 'When the chaos settled,'];
+
+function pickStoryCast(members, count) {
+  const unique = [];
+  const seen = new Set();
+  for (const member of members) {
+    if (!member || !member.id) continue;
+    const key = String(member.id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(member);
+  }
+  const shuffled = [...unique];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(Math.random() * (index + 1));
+    [shuffled[index], shuffled[swap]] = [shuffled[swap], shuffled[index]];
+  }
+  return shuffled.slice(0, Math.min(count, shuffled.length));
+}
+
+function generateStory(guildId, members, seed) {
+  const id = String(guildId);
+  const list = Array.isArray(members) ? members.filter((m) => m && m.id) : [];
+  if (list.length === 0) return null;
+
+  const cast = pickStoryCast(list, 3 + Math.floor(Math.random() * 2));
+  const nameOf = (member) => member.displayName || member.username || `user ${String(member.id).slice(-4)}`;
+
+  return generateClean(id, () => {
+    const paragraphs = [];
+
+    const hero = cast[0];
+    const heroLine = generateForUser(id, hero.id, seed) || generateText(id, seed);
+    if (!heroLine) return null;
+    paragraphs.push(`${pickOne(STORY_OPENERS)} ${nameOf(hero)} ${heroLine}`);
+
+    const sidecast = cast.slice(1);
+    const sceneLines = [];
+    for (const member of sidecast) {
+      const line = generateForUser(id, member.id, seed) || generateText(id, seed);
+      if (line) sceneLines.push(`${nameOf(member)} ${line}`);
+    }
+    if (sceneLines.length === 0) return null;
+    const transition = pickOne(STORY_TRANSITIONS);
+    paragraphs.push(
+      sceneLines.length === 1
+        ? `${transition} ${sceneLines[0]}`
+        : `${transition} ${sceneLines.slice(0, -1).join(' ')} and ${sceneLines[sceneLines.length - 1]}`,
+    );
+
+    const finalLine = generateForUser(id, cast[cast.length - 1].id, seed) || generateText(id, seed);
+    if (!finalLine) return null;
+    paragraphs.push(`${pickOne(STORY_CLOSERS)} ${nameOf(cast[cast.length - 1])} ${finalLine}`);
+
+    if (paragraphs.some((paragraph) => !paragraph.trim())) return null;
+    return paragraphs.join('\n\n');
+  });
+}
+
+function validateFilterPattern(pattern) {
+  const value = String(pattern ?? '').trim();
+  if (!value) return { ok: false, error: 'Pattern cannot be empty.' };
+  if (value.length > 200) return { ok: false, error: 'Pattern must be 200 characters or fewer.' };
+  try {
+    new RegExp(value, 'i');
+  } catch {
+    return { ok: false, error: `Invalid regex pattern: ${value}` };
+  }
+  return { ok: true, pattern: value };
+}
+
+function addFilter(guildId, pattern) {
+  const id = String(guildId);
+  stmt.insertFilter.run(id, pattern, Date.now());
+  invalidateFilterCache(id);
+}
+
+function listFilters(guildId) {
+  return stmt.selectFilters.all(String(guildId));
+}
+
+function removeFilter(guildId, filterId) {
+  const id = String(guildId);
+  const removed = stmt.deleteFilter.run(id, Number(filterId)).changes > 0;
+  if (removed) invalidateFilterCache(id);
+  return removed;
+}
+
+function clearFilters(guildId) {
+  const id = String(guildId);
+  const removed = stmt.clearFilters.run(id).changes;
+  invalidateFilterCache(id);
+  return removed;
+}
+
 module.exports = {
   START,
   END,
@@ -1239,6 +1411,7 @@ module.exports = {
   generateForUser,
   generateEventText,
   generateSong,
+  generateStory,
   extractTopicKeywords,
   getActiveAuthors,
   getTopAuthors,
@@ -1275,4 +1448,12 @@ module.exports = {
   splitSentences,
   extractEmojis,
   FALLBACK_EMOJIS,
+  generateStory,
+  addFilter,
+  listFilters,
+  removeFilter,
+  clearFilters,
+  validateFilterPattern,
+  matchesFilter,
+  getGuildFilters,
 };
