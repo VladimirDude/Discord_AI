@@ -110,6 +110,44 @@ test('bundled fonts render Latin, Armenian, Cyrillic, Greek, math, combining and
   assert.match(unsupported[0].text, /^\[U\+1F9EA\]$/);
 });
 
+test('drawText applies center and right alignment once across font runs and restores canvas state', () => {
+  const canvas = createCanvas(600, 160);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#000';
+  ctx.font = '48px "Domain Sans"';
+  ctx.textBaseline = 'middle';
+
+  const inkBounds = (y) => {
+    const { data } = ctx.getImageData(0, y - 35, canvas.width, 70);
+    let minX = canvas.width;
+    let maxX = -1;
+    for (let py = 0; py < 70; py += 1) {
+      for (let px = 0; px < canvas.width; px += 1) {
+        const offset = (py * canvas.width + px) * 4;
+        if (data[offset] < 80 && data[offset + 1] < 80 && data[offset + 2] < 80) {
+          minX = Math.min(minX, px);
+          maxX = Math.max(maxX, px);
+        }
+      }
+    }
+    return { minX, maxX };
+  };
+
+  ctx.textAlign = 'center';
+  drawText(ctx, 'CENTER', 300, 30);
+  const centered = inkBounds(30);
+  assert.ok(Math.abs((centered.minX + centered.maxX) / 2 - 300) <= 3, `centered ink bounds: ${JSON.stringify(centered)}`);
+  assert.equal(ctx.textAlign, 'center', 'center alignment is restored');
+
+  ctx.textAlign = 'right';
+  drawText(ctx, 'AԱБΩ', 300, 110);
+  const rightAligned = inkBounds(110);
+  assert.ok(Math.abs(rightAligned.maxX - 300) <= 5, `right-aligned ink bounds: ${JSON.stringify(rightAligned)}`);
+  assert.equal(ctx.textAlign, 'right', 'right alignment is restored');
+});
+
 test('U+1065A renders as a real glyph in quote and vs display names', async () => {
   const linearA = String.fromCodePoint(0x1065a);
   const fallbackMarker = '[U+1065A]';

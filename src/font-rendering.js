@@ -122,6 +122,7 @@ function measureText(ctx, text, font = ctx.font) {
 function drawText(ctx, text, x, y, { font = ctx.font, fill = true, stroke = false } = {}) {
   const originalFont = ctx.font;
   const originalDirection = ctx.direction;
+  const originalTextAlign = ctx.textAlign;
   const primaryFamily = familyFromFont(font);
   const runs = splitFontRuns(text, primaryFamily);
   const widths = runs.map((run) => {
@@ -135,6 +136,9 @@ function drawText(ctx, text, x, y, { font = ctx.font, fill = true, stroke = fals
   else if (align === 'right' || align === 'end') cursor -= totalWidth;
 
   try {
+    // drawText positions each fallback-font run manually. Leaving center/right
+    // alignment active makes Canvas apply that alignment again to every run.
+    ctx.textAlign = 'left';
     for (let i = 0; i < runs.length; i += 1) {
       const run = runs[i];
       ctx.font = fontWithFamily(font, run.family);
@@ -145,6 +149,7 @@ function drawText(ctx, text, x, y, { font = ctx.font, fill = true, stroke = fals
     }
   } finally {
     ctx.font = originalFont;
+    ctx.textAlign = originalTextAlign;
     if ('direction' in ctx) ctx.direction = originalDirection;
   }
 }
