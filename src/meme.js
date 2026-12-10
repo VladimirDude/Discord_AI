@@ -1342,7 +1342,8 @@ async function generateTierlist({
     }),
   );
 
-  TIER_ORDER.forEach((tier, rowIndex) => {
+  for (let rowIndex = 0; rowIndex < TIER_ORDER.length; rowIndex += 1) {
+    const tier = TIER_ORDER[rowIndex];
     const color = TIER_COLORS[tier];
     const y = gridTop + rowIndex * rowHeight;
     const members = rows[rowIndex];
@@ -1370,7 +1371,7 @@ async function generateTierlist({
     ctx.stroke();
     ctx.restore();
 
-    members.forEach((entry, cellIndex) => {
+    await Promise.all(members.map(async (entry, cellIndex) => {
       const x = cellStartX + cellGap + cellIndex * (cellWidth + cellGap);
       const img = entry.avatarUrl ? images.get(entry.avatarUrl) : null;
       drawAvatar(
@@ -1383,18 +1384,24 @@ async function generateTierlist({
         null,
       );
 
-      if (entry.displayName) {
-        ctx.save();
-        ctx.fillStyle = '#dbdee1';
-        ctx.font = `600 16px ${UI_FONT}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        const username = truncateLabelToWidth(ctx, entry.displayName, cellWidth - 14);
-        drawText(ctx, username, x + cellWidth / 2, y + rowHeight - 2);
-        ctx.restore();
-      }
-    });
-  });
+      await drawRichTextBlock(ctx, entry.displayName || 'Unknown', {
+        x: x + 7,
+        y: y + avatarSize + 8,
+        maxWidth: cellWidth - 14,
+        maxHeight: rowHeight - avatarSize - 10,
+        initialSize: 16,
+        minSize: 10,
+        step: 1,
+        fontFamily: UI_FONT,
+        weight: '600',
+        align: 'center',
+        verticalAlign: 'center',
+        color: '#dbdee1',
+        stroke: false,
+        maxLines: 1,
+      });
+    }));
+  }
 
   if (caption && caption.trim()) {
     const captionTop = gridTop + TIER_ORDER.length * rowHeight + padding;
@@ -1432,20 +1439,6 @@ async function generateTierlist({
   drawText(ctx, footer, width - padding / 2, height - 8);
 
   return canvas.toBuffer('image/png');
-}
-
-function truncateLabelToWidth(ctx, value, maxWidth) {
-  const clusters = graphemes(String(value || '').trim());
-  const source = clusters.join('');
-  if (measureText(ctx, source) <= maxWidth) return source;
-  const ellipsis = '…';
-  const ellipsisWidth = measureText(ctx, ellipsis);
-  let shortened = '';
-  for (const cluster of clusters) {
-    if (measureText(ctx, shortened + cluster) + ellipsisWidth > maxWidth) break;
-    shortened += cluster;
-  }
-  return `${shortened}${ellipsis}`;
 }
 
 module.exports = {

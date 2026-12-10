@@ -10,6 +10,7 @@ const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'graphem
 const FONT_FACES = [
   { family: 'Domain Impact', file: 'Anton-Regular.ttf' },
   { family: 'Domain Sans', file: 'NotoSans-Regular.ttf' },
+  { family: 'Domain Georgian', file: 'NotoSansGeorgian-Regular.ttf' },
   { family: 'Domain Armenian', file: 'NotoSansArmenian-Regular.ttf' },
   { family: 'Domain Arabic', file: 'NotoSansArabic-Regular.ttf' },
   { family: 'Domain Hebrew', file: 'NotoSansHebrew-Regular.ttf' },
@@ -43,7 +44,8 @@ function firstGrapheme(text) {
 }
 
 function familyFromFont(font) {
-  return /"Domain Sans"\s*$/.test(font) ? 'Domain Sans' : 'Domain Impact';
+  const requested = String(font).match(/"([^"]+)"\s*$/)?.[1];
+  return FONT_FACES.some(({ family }) => family === requested) ? requested : 'Domain Impact';
 }
 
 function hasGlyph(family, codePoint) {
@@ -71,18 +73,14 @@ function supportsCluster(family, cluster) {
   return significantCodePoints(cluster).every((codePoint) => hasGlyph(family, codePoint));
 }
 
-function unsupportedLabel(cluster) {
-  const points = significantCodePoints(cluster).map((codePoint) => codePoint.toString(16).toUpperCase());
-  const shown = points.slice(0, 4).join('+');
-  return `[U+${shown}${points.length > 4 ? '+…' : ''}]`;
-}
-
 function splitFontRuns(text, primaryFamily) {
   const runs = [];
   for (const cluster of graphemes(text)) {
     const family = [primaryFamily, ...FALLBACK_FAMILIES].find((candidate) => supportsCluster(candidate, cluster));
     const resolved = family || primaryFamily;
-    const rendered = family ? cluster : unsupportedLabel(cluster);
+    // Keep unsupported input out of diagnostic text. A single safe glyph marks
+    // only this grapheme, so neighboring text remains intact and measurable.
+    const rendered = family ? cluster : '?';
     const last = runs[runs.length - 1];
     if (last && last.family === resolved && last.unsupported === !family) last.text += rendered;
     else runs.push({ family: resolved, text: rendered, unsupported: !family });
@@ -91,7 +89,7 @@ function splitFontRuns(text, primaryFamily) {
 }
 
 function fontWithFamily(font, family) {
-  const base = font.replace(/\s+"(?:Domain Impact|Domain Sans|Domain Armenian|Domain Arabic|Domain Hebrew|Domain Linear A|Domain Symbols(?: 2)?|Domain Math)"(?=\s*$)/, '');
+  const base = font.replace(/\s+"(?:Domain Impact|Domain Sans|Domain Georgian|Domain Armenian|Domain Arabic|Domain Hebrew|Domain Linear A|Domain Symbols(?: 2)?|Domain Math)"(?=\s*$)/, '');
   return `${base} "${family}"`;
 }
 

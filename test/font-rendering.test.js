@@ -5,6 +5,7 @@ const { spawnSync } = require('node:child_process');
 const test = require('node:test');
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
 const meme = require('../src/meme');
+const tierlistUnicodeNames = require('./fixtures/tierlist-unicode-display-names.json');
 const { drawText, graphemes, splitFontRuns } = require('../src/font-rendering');
 const { calculateImageLayout, drawImageLayout, normalizeCanvasSize, MAX_CANVAS_PIXELS } = require('../src/rendering-utils');
 
@@ -86,6 +87,8 @@ function fakeResponse(buffer, status = 200) {
 test('bundled fonts render Latin, Armenian, Cyrillic, Greek, math, combining and decorative glyphs', () => {
   for (const [value, family] of [
     ['A', 'Domain Impact'],
+    ['Ұ', 'Domain Sans'],
+    ['ა', 'Domain Sans'],
     ['Ա', 'Domain Sans'],
     ['Б', 'Domain Sans'],
     ['Ω', 'Domain Sans'],
@@ -101,13 +104,22 @@ test('bundled fonts render Latin, Armenian, Cyrillic, Greek, math, combining and
   }
 
   assert.deepEqual(graphemes('e\u0301👩‍🔬✈️'), ['e\u0301', '👩‍🔬', '✈️']);
+  assert.deepEqual(splitFontRuns('Ұა', 'Domain Sans'), [
+    { family: 'Domain Sans', text: 'Ұ', unsupported: false },
+    { family: 'Domain Georgian', text: 'ა', unsupported: false },
+  ]);
+  assert.equal(splitFontRuns('ა', 'Domain Georgian')[0].family, 'Domain Georgian');
   assert.equal(splitFontRuns('سلام', 'Domain Sans')[0].family, 'Domain Arabic');
   assert.equal(splitFontRuns('שָׁלוֹם', 'Domain Sans')[0].family, 'Domain Hebrew');
   assert.equal(splitFontRuns('𐙚', 'Domain Sans')[0].family, 'Domain Linear A');
   const unsupported = splitFontRuns('🧪', 'Domain Sans');
   assert.equal(unsupported.length, 1);
   assert.equal(unsupported[0].unsupported, true);
-  assert.match(unsupported[0].text, /^\[U\+1F9EA\]$/);
+  assert.equal(unsupported[0].text, '?');
+  assert.doesNotMatch(unsupported[0].text, /U\+/);
+  assert.deepEqual(renderGlyph('🧪'), renderGlyph('?'), 'unsupported grapheme falls back to one safe glyph');
+
+  assert.deepEqual(splitFontRuns('A\u{10ffff}B', 'Domain Sans').map((run) => run.text), ['A', '?', 'B']);
 });
 
 test('drawText applies center and right alignment once across font runs and restores canvas state', () => {
@@ -156,7 +168,7 @@ test('tierlist layout scales to its grid and keeps Unicode names centered inside
   }));
   const many = await rasterize(await meme.generateTierlist({
     entries: Array.from({ length: 8 }, (_, index) => ({
-      displayName: index === 0 ? 'Long username e\u0301 👩‍🔬 𝙎' : `Member ${index}`,
+      displayName: index === 0 ? 'Long username e\u0301 👩‍🚀 𝙎' : `Member ${index}`,
       avatarUrl: null,
     })),
     caption: 'A caption centered beneath the rows',
@@ -220,31 +232,65 @@ test('tierlist layout scales to its grid and keeps Unicode names centered inside
   assert.ok(Math.abs(footerMaxX - (one.image.width - 10)) <= 4, 'footer is right-aligned');
 });
 
-test('U+1065A renders as a real glyph in quote and vs display names', async () => {
-  const linearA = String.fromCodePoint(0x1065a);
-  const fallbackMarker = '[U+1065A]';
-  const quote = (displayName) => meme.generateQuoteCard({ displayName, timestamp: '12:34 PM', quote: 'Quote text' });
-  const actualQuote = await rasterize(await quote(linearA));
-  const markerQuote = await rasterize(await quote(fallbackMarker));
-  assert.ok(countPixels(actualQuote.ctx, 195, 55, 640, 60, (r, g, b) => r > 180 && g > 180 && b > 180) > 4);
-  assert.notDeepEqual(
-    cropPixels(actualQuote.ctx, 195, 55, 640, 60),
-    cropPixels(markerQuote.ctx, 195, 55, 640, 60),
-    'quote display name was rendered as the unsupported-codepoint marker',
-  );
+test('tierlist keeps synthetic multilingual names intact and uses the rich emoji renderer', async () => {
+  const requested = [];
+  const fixture = tierlistUnicodeNames.map((displayName) => ({ displayName, avatarUrl: null }));
+  const png = await withFetch(async (url) => {
+    requested.push(String(url));
+    return fakeResponse(solidPng(48, 48, '#ffc83d'));
+  }, () => meme.generateTierlist({
+    entries: fixture,
+    caption: 'Georgian ა, combining e\u0301 and emoji 🧑‍🚀',
+    guildName: 'Synthetic multilingual fixture',
+  }));
 
+  assert.ok(pngDimensions(png).width >= 542, 'fixture uses the expanded tierlist grid');
+  assert.ok(requested.some((url) => url.endsWith('/1f9d1-200d-1f680.png')), 'ZWJ emoji uses the existing Twemoji image path');
+  assert.ok(requested.includes('https://cdn.discordapp.com/emojis/123456789012345678.png'), 'custom emoji path remains available');
+  for (const name of tierlistUnicodeNames) {
+    assert.equal(graphemes(name).join(''), name, 'source display name survives grapheme segmentation unchanged');
+    assert.ok(splitFontRuns(name, 'Domain Sans').every((run) => !/\[U\+|\{U\+/u.test(run.text)), 'font fallback never emits codepoint placeholders');
+  }
+
+  const georgian = await rasterize(await meme.generateTierlist({
+    entries: [{ displayName: 'ა', avatarUrl: null }],
+  }));
+  const replacement = await rasterize(await meme.generateTierlist({
+    entries: [{ displayName: '?', avatarUrl: null }],
+  }));
+  assert.notDeepEqual(
+    cropPixels(georgian.ctx, 124, 172, 198, 18),
+    cropPixels(replacement.ctx, 124, 172, 198, 18),
+    'tierlist renders Georgian with its bundled glyph instead of substituting a fallback',
+  );
+});
+
+test('Linear A and Georgian render as real glyphs in quote and vs display names', async () => {
+  const linearA = String.fromCodePoint(0x1065a);
+  const quote = (displayName) => meme.generateQuoteCard({ displayName, timestamp: '12:34 PM', quote: 'Quote text' });
   const chat = (displayName) => meme.generateChatScreenshot({
     channelName: 'general',
     messages: [{ displayName, timestamp: '12:34 PM', content: 'Message text' }],
   });
-  const actualChat = await rasterize(await chat(linearA));
-  const markerChat = await rasterize(await chat(fallbackMarker));
-  assert.ok(countPixels(actualChat.ctx, 84, 74, 420, 30, (r, g, b) => r > 170 && g > 170 && b > 170) > 4);
-  assert.notDeepEqual(
-    cropPixels(actualChat.ctx, 84, 74, 420, 30),
-    cropPixels(markerChat.ctx, 84, 74, 420, 30),
-    '/vs display name was rendered as the unsupported-codepoint marker',
-  );
+  for (const [displayName, placeholder] of [[linearA, '[U+1065A]'], ['ა', '[U+10D0]']]) {
+    const actualQuote = await rasterize(await quote(displayName));
+    const placeholderQuote = await rasterize(await quote(placeholder));
+    assert.ok(countPixels(actualQuote.ctx, 195, 55, 640, 60, (r, g, b) => r > 180 && g > 180 && b > 180) > 4);
+    assert.notDeepEqual(
+      cropPixels(actualQuote.ctx, 195, 55, 640, 60),
+      cropPixels(placeholderQuote.ctx, 195, 55, 640, 60),
+      'quote display name renders as a glyph, not a codepoint placeholder',
+    );
+
+    const actualChat = await rasterize(await chat(displayName));
+    const placeholderChat = await rasterize(await chat(placeholder));
+    assert.ok(countPixels(actualChat.ctx, 84, 74, 420, 30, (r, g, b) => r > 170 && g > 170 && b > 170) > 4);
+    assert.notDeepEqual(
+      cropPixels(actualChat.ctx, 84, 74, 420, 30),
+      cropPixels(placeholderChat.ctx, 84, 74, 420, 30),
+      '/vs display name renders as a glyph, not a codepoint placeholder',
+    );
+  }
 });
 
 test('image layout preserves aspect ratio, centers cover crops and clips at frame boundaries', () => {
